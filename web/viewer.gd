@@ -128,7 +128,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _status() -> Dictionary:
 	var s := {"bearing": fposmod(-rad_to_deg(demo._yaw), 360.0), "pitch": rad_to_deg(demo._pitch),
-		"fov": demo.camera.fov, "placed": sky.placed, "unix": sky.unix_time, "live": _live,
+		"fov": demo.camera.fov, "placed": sky.placed, "lat": sky.latitude, "lon": sky.longitude, "unix": sky.unix_time, "live": _live,
 		"sun": _sighting(sky.sun_dir_now()), "moon": _sighting(sky.moon_dir()),
 		"phase": sky.phase(), "notes": _notes.values()}
 	var bodies := []

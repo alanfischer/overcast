@@ -121,15 +121,14 @@ const AIM_PX = 90;
 const saved = (() => { try { return JSON.parse(localStorage.getItem('overcast-sky')) || {}; } catch { return {}; } })();
 const st = {
 	lat: null, lon: null, tz: null, unix: 0,
-	bearing: saved.bearing ?? 0, pitch: saved.pitch ?? 15, fov: saved.fov ?? 70, live: saved.live ?? true,
+	bearing: 0, pitch: 15, fov: saved.fov ?? 70, live: saved.live ?? true,
 	status: null,
 };
 let api = null;
 
 function remember() {
 	try {
-		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, bearing: st.bearing,
-			pitch: st.pitch, fov: st.fov, live: st.live }));
+		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, fov: st.fov, live: st.live }));
 	} catch {}
 	if (st.lat != null) history.replaceState(null, '', `#${st.lat.toFixed(4)},${st.lon.toFixed(4)},${Math.round(st.bearing)}`);
 }
@@ -180,10 +179,21 @@ window.overcastReady = (a) => {
 	api = a;
 	send.live(); send.time(); send.place(); send.look();
 };
+// Turned to the sun or the moon once the sky stands at the place, unless a link named a bearing.
+let aiming = true, aimedAt = null;
+// The sun while it is up or its glow still is, else the moon while it is up, else whichever rises
+// sooner.
+const present = (s) => s.sun.alt > -4 ? s.sun : s.moon.alt > 0 ? s.moon : s.sun.alt > s.moon.alt ? s.sun : s.moon;
 window.overcastStatus = (json) => {
 	const s = JSON.parse(json);
 	st.status = s;
 	st.bearing = s.bearing; st.pitch = s.pitch; st.fov = s.fov;
+	if (aiming && s.placed && Math.abs(s.lat - st.lat) < 1e-6 && Math.abs(s.lon - st.lon) < 1e-6) {
+		aiming = false;
+		lookAt(present(s));
+		aimedAt = st.bearing;
+		return;
+	}
 	showLook(); showSky(s); drawAim();
 };
 
@@ -238,13 +248,17 @@ async function standAt(lat, lon, zoomTo) {
 	} catch {}
 }
 map.on('click', (e) => standAt(e.latlng.lat, e.latlng.lng, false));
-$('locate').onclick = () => {
+function locate() {
 	if (!navigator.geolocation) return;
 	$('locate').textContent = 'Finding you…';
-	navigator.geolocation.getCurrentPosition(
-		(p) => { $('locate').textContent = 'Use my location'; standAt(p.coords.latitude, p.coords.longitude, true); },
-		() => { $('locate').textContent = 'Location refused'; }, { timeout: 15000 });
-};
+	navigator.geolocation.getCurrentPosition((p) => {
+		$('locate').textContent = 'Use my location';
+		// Turned again if nobody has turned it since it last was.
+		if (aimedAt === null || Math.abs(st.bearing - aimedAt) < 0.5) aiming = true;
+		standAt(p.coords.latitude, p.coords.longitude, true);
+	}, () => { $('locate').textContent = 'Location refused'; }, { timeout: 15000, maximumAge: 600000 });
+}
+$('locate').onclick = locate;
 
 // ---- controls ----
 $('compass').innerHTML = POINTS.map((p, i) => `<button data-b="${i * 45}">${p}</button>`).join('');
@@ -254,7 +268,7 @@ $('compass').onclick = (e) => {
 };
 function lookAt(s) {
 	if (!s) return;
-	st.bearing = s.az; st.pitch = Math.max(s.alt, 0); send.look(); drawAim(); remember();
+	st.bearing = s.az; st.pitch = Math.max(s.alt, 10); send.look(); drawAim(); remember();
 }
 document.querySelectorAll('[data-at]').forEach((b) => b.onclick = () => {
 	const s = st.status; if (!s) return;
@@ -327,10 +341,11 @@ fit.observe(canvas);
 // ---- start ----
 const fromHash = location.hash.slice(1).split(',').map(Number);
 if (fromHash.length >= 2 && fromHash.every(Number.isFinite)) {
-	if (fromHash.length > 2) st.bearing = fromHash[2];
+	if (fromHash.length > 2) { st.bearing = fromHash[2]; aiming = false; }
 	standAt(fromHash[0], fromHash[1], true);
-} else if (saved.lat != null) {
-	standAt(saved.lat, saved.lon, true);
+} else {
+	if (saved.lat != null) standAt(saved.lat, saved.lon, true);
+	locate();
 }
 showLook();
 
