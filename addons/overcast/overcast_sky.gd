@@ -586,6 +586,11 @@ func moon_dir() -> Vector3:
 	return _now["moon"]
 
 
+## Toward the sun now, set or not (sun_dir is its noon). At sun_dir when it does not follow the time.
+func sun_dir_now() -> Vector3:
+	return _now["sun"]
+
+
 ## Toward what lights the sky now: the sun by day and the moon by night, even one that has set.
 ## Both at sun_dir when the sun does not follow the time.
 func light_dir() -> Vector3:

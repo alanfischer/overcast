@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overcast: the sky anywhere</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0d1420;--panel:#121b29;--line:#24324a;--ink:#e6edf7;--dim:#8fa0b8;--sun:#ffb84a;--moon:#cfd8ea;--accent:#5fb2ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Figtree,system-ui,sans-serif}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100%}
+#sky{position:relative;overflow:hidden;background:#000}
+#canvas{display:block;width:100%;height:100%;touch-action:none}
+#canvas:focus{outline:none}
+#side{display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--panel);overflow:hidden}
+#map{flex:0 0 46%;min-height:240px;background:#1b2535}
+#panel{flex:1;overflow-y:auto;padding:14px 16px 20px}
+h1{font-size:20px;font-weight:800;margin:0 0 2px;line-height:1.1}
+h2{font-size:13px;font-weight:600;color:var(--dim);margin:16px 0 6px}
+.sub{color:var(--dim);font-size:13px;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select,input[type=date]{font:inherit;color:var(--ink);background:#1a2638;border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 10px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#06121f;font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.compass{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.compass button{padding:0}
+input[type=range]{width:100%;accent-color:var(--accent);margin:4px 0}
+label.check{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
+label.check input{width:18px;height:18px;margin-top:2px;accent-color:var(--accent)}
+.read{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bodies{display:grid;grid-template-columns:auto 1fr 1fr;gap:2px 12px;font-size:14px;font-variant-numeric:tabular-nums}
+.bodies .n{color:var(--dim)}.bodies .low{opacity:.45}
+.note{color:#ffb4a8;font-size:13px;margin:6px 0 0}
+.credit{color:var(--dim);font-size:12px;margin-top:18px}
+.credit a{color:var(--dim)}
+#hud{position:absolute;left:12px;top:10px;right:12px;display:flex;justify-content:space-between;gap:12px;pointer-events:none;text-shadow:0 1px 3px #000c;font-size:14px}
+#hud b{font-size:18px}
+#hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#0d1420d0;border:1px solid var(--line);border-radius:10px;padding:8px 14px;font-size:14px;pointer-events:none;transition:opacity .6s}
+#status{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:var(--bg)}
+#status progress{width:50%;accent-color:var(--accent)}
+.you{width:16px;height:16px;border-radius:50%;background:var(--accent);border:3px solid #fff;box-shadow:0 0 6px #0008}
+.aim{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 0 6px #0008;cursor:grab}
+@media(max-width:760px){
+	#app{display:block;height:auto}
+	#sky{height:56vh}
+	#side{border-left:0}
+	#map{flex:none;height:34vh}
+	#panel{overflow:visible}
+}
+@media(prefers-reduced-motion:reduce){#hint{transition:none}}
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<div id="app">
+	<section id="sky">
+		<canvas id="canvas" tabindex="0"></canvas>
+		<div id="hud"><span id="hud-look"></span><span id="hud-time" class="read"></span></div>
+		<div id="hint">Click the map to stand somewhere</div>
+		<div id="status"><span id="status-text">Loading the sky…</span><progress id="status-progress"></progress></div>
+	</section>
+	<aside id="side">
+		<div id="map"></div>
+		<div id="panel">
+			<h1>The sky anywhere</h1>
+			<p class="sub" id="where">Click the map to stand somewhere, drag the white dot to look that way, or drag the sky.</p>
+			<div class="row" style="margin-top:8px">
+				<button id="locate">Use my location</button>
+				<button id="save">Save picture</button>
+			</div>
+
+			<h2>When</h2>
+			<div class="row">
+				<button id="now" aria-pressed="true">Now</button>
+				<input type="date" id="date" aria-label="Date">
+				<span id="clock" class="read"></span>
+			</div>
+			<input type="range" id="hour" min="0" max="1439" step="5" aria-label="Time of day">
+
+			<h2>Look</h2>
+			<div class="compass" id="compass"></div>
+			<div class="row" style="margin-top:6px">
+				<button data-at="up">Up</button>
+				<button data-at="sun">Sun</button>
+				<button data-at="moon">Moon</button>
+				<select id="planet" aria-label="Look at a planet"><option value="">Planet…</option></select>
+			</div>
+			<label for="fov" class="sub" style="display:block;margin-top:8px">Field of view <span id="fov-read" class="read"></span></label>
+			<input type="range" id="fov" min="5" max="110" step="1" value="70">
+
+			<h2>Weather</h2>
+			<label class="check"><input type="checkbox" id="live" checked>
+				<span>The real weather: Open-Meteo's forecast, and NASA's satellite where one sees (the Americas, the Pacific, East Asia)</span></label>
+			<p id="wx" class="sub read" style="white-space:normal;margin-top:6px"></p>
+			<div id="notes"></div>
+
+			<h2>In the sky</h2>
+			<div class="bodies" id="bodies"></div>
+
+			<p class="credit">Rendered live by <a href="https://github.com/alanfischer/overcast-godot">Overcast</a> for Godot.
+				Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0);
+				infrared imagery from <a href="https://www.earthdata.nasa.gov/gibs">NASA GIBS</a>;
+				map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
+				Your clicks go to those services and nowhere else.</p>
+		</div>
+	</aside>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="$GODOT_URL"></script>
+<script>
+{
+const GODOT_CONFIG = $GODOT_CONFIG;
+const $ = (id) => document.getElementById(id);
+const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const AIM_PX = 90;
+
+const saved = (() => { try { return JSON.parse(localStorage.getItem('overcast-sky')) || {}; } catch { return {}; } })();
+const st = {
+	lat: null, lon: null, tz: null, unix: 0,
+	bearing: saved.bearing ?? 0, pitch: saved.pitch ?? 15, fov: saved.fov ?? 70, live: saved.live ?? true,
+	status: null,
+};
+let api = null;
+
+function remember() {
+	try {
+		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, bearing: st.bearing,
+			pitch: st.pitch, fov: st.fov, live: st.live }));
+	} catch {}
+	if (st.lat != null) history.replaceState(null, '', `#${st.lat.toFixed(4)},${st.lon.toFixed(4)},${Math.round(st.bearing)}`);
+}
+
+// ---- time at the place ----
+function offsetAt(tz, unix) {
+	if (!tz) return Math.round((st.lon ?? 0) / 15);
+	const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric',
+		month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+		.formatToParts(new Date(unix * 1000)).map((x) => [x.type, x.value]));
+	return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - Math.floor(unix)) / 3600;
+}
+const moment = () => st.unix || Date.now() / 1000;
+function localParts(unix) {
+	const d = new Date((unix + offsetAt(st.tz, unix) * 3600) * 1000);
+	return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes(), d };
+}
+function unixOf(date, minutes) {
+	const [y, m, d] = date.split('-').map(Number);
+	const wall = Date.UTC(y, m - 1, d) / 1000 + minutes * 60;
+	let t = wall - offsetAt(st.tz, wall) * 3600;
+	return wall - offsetAt(st.tz, t) * 3600;
+}
+function tzName(unix) {
+	if (!st.tz) return `UTC${offsetAt(null, unix) >= 0 ? '+' : ''}${offsetAt(null, unix)}`;
+	return new Intl.DateTimeFormat('en-US', { timeZone: st.tz, timeZoneName: 'short' })
+		.formatToParts(new Date(unix * 1000)).find((x) => x.type === 'timeZoneName')?.value || st.tz;
+}
+function showTime() {
+	const t = moment(), p = localParts(t);
+	const hm = `${String(Math.floor(p.minutes / 60)).padStart(2, '0')}:${String(p.minutes % 60).padStart(2, '0')}`;
+	const day = p.d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+	$('clock').textContent = `${hm} ${tzName(t)}`;
+	$('hud-time').textContent = st.lat == null ? '' : `${day}, ${hm} ${tzName(t)}`;
+	if (document.activeElement !== $('date')) $('date').value = p.date;
+	if (document.activeElement !== $('hour')) $('hour').value = p.minutes;
+	$('now').setAttribute('aria-pressed', String(st.unix === 0));
+}
+
+// ---- telling the sky ----
+const send = {
+	place: () => api && st.lat != null && api.place(st.lat, st.lon, offsetAt(st.tz, moment())),
+	time: () => api && api.time(st.unix),
+	look: () => api && api.look(st.bearing, st.pitch, st.fov),
+	live: () => api && api.live(st.live),
+};
+window.overcastReady = (a) => {
+	api = a;
+	send.live(); send.time(); send.place(); send.look();
+};
+window.overcastStatus = (json) => {
+	const s = JSON.parse(json);
+	st.status = s;
+	st.bearing = s.bearing; st.pitch = s.pitch; st.fov = s.fov;
+	showLook(); showSky(s); drawAim();
+};
+
+// ---- the map ----
+const map = L.map('map', { worldCopyJump: true, zoomControl: true }).setView([30, -40], 2);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+	maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(map);
+const you = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="you"></div>', iconSize: [16, 16] }), interactive: false });
+const wedge = L.polygon([], { color: '#5fb2ff', weight: 1, fillOpacity: 0.25, interactive: false });
+const aim = L.marker([0, 0], { draggable: true, keyboard: false, title: 'Drag to look this way',
+	icon: L.divIcon({ className: '', html: '<div class="aim"></div>', iconSize: [22, 22] }) });
+
+function drawAim() {
+	if (st.lat == null) return;
+	const c = map.latLngToContainerPoint([st.lat, st.lon]);
+	const at = (b, r) => map.containerPointToLatLng([c.x + r * Math.sin(b * Math.PI / 180), c.y - r * Math.cos(b * Math.PI / 180)]);
+	const aspect = $('canvas').clientWidth / Math.max(1, $('canvas').clientHeight);
+	const half = Math.atan(Math.tan(st.fov * Math.PI / 360) * aspect) * 180 / Math.PI;
+	const pts = [[st.lat, st.lon]];
+	for (let i = 0; i <= 12; i++) pts.push(at(st.bearing - half + (i / 12) * 2 * half, AIM_PX));
+	wedge.setLatLngs(pts);
+	if (!aim.dragging_) aim.setLatLng(at(st.bearing, AIM_PX));
+}
+aim.on('dragstart', () => { aim.dragging_ = true; });
+aim.on('drag', (e) => {
+	const c = map.latLngToContainerPoint([st.lat, st.lon]), p = map.latLngToContainerPoint(e.target.getLatLng());
+	st.bearing = (Math.atan2(p.x - c.x, c.y - p.y) * 180 / Math.PI + 360) % 360;
+	send.look(); drawAim(); showLook();
+});
+aim.on('dragend', () => { aim.dragging_ = false; drawAim(); remember(); });
+map.on('zoom move', drawAim);
+
+async function standAt(lat, lon, zoomTo) {
+	lon = ((lon + 540) % 360) - 180;
+	st.lat = lat; st.lon = lon; st.tz = null;
+	if (!map.hasLayer(you)) { you.addTo(map); wedge.addTo(map); aim.addTo(map); }
+	you.setLatLng([lat, lon]);
+	if (zoomTo) map.setView([lat, lon], Math.max(map.getZoom(), 9));
+	drawAim();
+	$('hint').style.opacity = 0;
+	$('where').textContent = `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
+	send.place(); showTime(); remember();
+	try {
+		const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&timezone=auto&forecast_days=1&current=is_day`);
+		const j = await r.json();
+		if (st.lat === lat && st.lon === lon && j.timezone) {
+			st.tz = j.timezone;
+			$('where').textContent += ` · ${j.timezone.replace(/_/g, ' ')}`;
+			send.place(); showTime();
+		}
+	} catch {}
+}
+map.on('click', (e) => standAt(e.latlng.lat, e.latlng.lng, false));
+$('locate').onclick = () => {
+	if (!navigator.geolocation) return;
+	$('locate').textContent = 'Finding you…';
+	navigator.geolocation.getCurrentPosition(
+		(p) => { $('locate').textContent = 'Use my location'; standAt(p.coords.latitude, p.coords.longitude, true); },
+		() => { $('locate').textContent = 'Location refused'; }, { timeout: 15000 });
+};
+
+// ---- controls ----
+$('compass').innerHTML = POINTS.map((p, i) => `<button data-b="${i * 45}">${p}</button>`).join('');
+$('compass').onclick = (e) => {
+	const b = e.target.closest('button'); if (!b) return;
+	st.bearing = +b.dataset.b; st.pitch = 15; send.look(); drawAim(); remember();
+};
+function lookAt(s) {
+	if (!s) return;
+	st.bearing = s.az; st.pitch = Math.max(s.alt, 0); send.look(); drawAim(); remember();
+}
+document.querySelectorAll('[data-at]').forEach((b) => b.onclick = () => {
+	const s = st.status; if (!s) return;
+	if (b.dataset.at === 'up') { st.pitch = 80; send.look(); remember(); }
+	else lookAt(s[b.dataset.at]);
+});
+$('planet').onchange = () => {
+	lookAt(st.status?.bodies.find((x) => x.name === $('planet').value));
+	$('planet').value = '';
+};
+$('fov').oninput = () => { st.fov = +$('fov').value; send.look(); drawAim(); };
+$('fov').onchange = remember;
+$('now').onclick = () => { st.unix = 0; send.time(); send.place(); showTime(); };
+function setMoment() { st.unix = unixOf($('date').value, +$('hour').value); send.time(); showTime(); }
+$('date').onchange = setMoment;
+$('hour').oninput = setMoment;
+$('live').checked = st.live;
+$('live').onchange = () => { st.live = $('live').checked; send.live(); remember(); };
+$('save').onclick = () => api && api.save();
+
+// ---- readouts ----
+const pointOf = (b) => ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(b / 22.5) % 16];
+function showLook() {
+	$('hud-look').innerHTML = `<b>${pointOf(st.bearing)}</b> ${Math.round(st.bearing)}° · ${Math.round(st.pitch)}° up`;
+	$('fov-read').textContent = `${Math.round(st.fov)}°`;
+	if (document.activeElement !== $('fov')) $('fov').value = st.fov;
+}
+const PHASES = ['new', 'waxing crescent', 'first quarter', 'waxing gibbous', 'full', 'waning gibbous', 'last quarter', 'waning crescent'];
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function showSky(s) {
+	showTime();
+	const line = (n, b, extra = '') => `<span class="n${b.alt < 0 ? ' low' : ''}">${esc(n)}</span>` +
+		`<span class="read${b.alt < 0 ? ' low' : ''}">${b.alt.toFixed(1)}° up</span>` +
+		`<span class="read${b.alt < 0 ? ' low' : ''}">${pointOf(b.az)} ${Math.round(b.az)}°${extra}</span>`;
+	const shown = s.bodies.filter((b) => b.name !== 'Moon' && b.magnitude < 3);
+	$('bodies').innerHTML = !s.placed ? '' : [line('Sun', s.sun), line('Moon', s.moon),
+		...shown.map((b) => line(b.name, b))].join('') +
+		`<span class="n">Moon</span><span style="grid-column:span 2">${PHASES[Math.round(s.phase * 8) % 8]}, ${Math.round((1 - Math.cos(s.phase * 2 * Math.PI)) * 50)}% lit</span>`;
+	const pick = shown.filter((b) => b.alt > 0).map((b) => b.name).join();
+	if ($('planet').dataset.pick !== pick) {
+		$('planet').dataset.pick = pick;
+		$('planet').innerHTML = '<option value="">Planet…</option>' + shown.filter((b) => b.alt > 0)
+			.map((b) => `<option>${esc(b.name)}</option>`).join('');
+	}
+	const w = s.weather;
+	let wx = !s.live ? 'A clear sky.' : !s.placed ? '' : !w ? 'Fetching the forecast…' :
+		`Cloud low ${Math.round(w.low * 100)}%, mid ${Math.round(w.mid * 100)}%, high ${Math.round(w.high * 100)}%; ` +
+		`base ${Math.round(w.base)} m. ${w.temperature.toFixed(1)} °C, wind ${w.wind.toFixed(1)} m/s` +
+		(w.rain > 0.01 ? `, ${w.temperature < 1 ? 'snow' : 'rain'} ${w.rain.toFixed(2)}` : '') +
+		(w.visibility < 10000 ? `, visibility ${Math.round(w.visibility)} m` : '') + '.';
+	if (s.live && s.satellite) {
+		const sat = new Date(s.satellite * 1000);
+		wx += ` Satellite frame ${sat.toISOString().slice(11, 16)} UTC.`;
+	}
+	$('wx').textContent = wx;
+	$('notes').innerHTML = s.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('');
+}
+setInterval(showTime, 1000);
+
+// ---- the canvas follows its box ----
+const canvas = $('canvas');
+const fit = new ResizeObserver(() => {
+	const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+	canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+	canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+	drawAim();
+});
+fit.observe(canvas);
+
+// ---- start ----
+const fromHash = location.hash.slice(1).split(',').map(Number);
+if (fromHash.length >= 2 && fromHash.every(Number.isFinite)) {
+	if (fromHash.length > 2) st.bearing = fromHash[2];
+	standAt(fromHash[0], fromHash[1], true);
+} else if (saved.lat != null) {
+	standAt(saved.lat, saved.lon, true);
+}
+showLook();
+
+const engine = new Engine(GODOT_CONFIG);
+const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
+if (missing.length) {
+	$('status-text').textContent = 'This browser cannot run the sky: ' + missing.join(', ');
+	$('status-progress').remove();
+} else {
+	engine.startGame({
+		onProgress: (cur, total) => {
+			if (cur > 0 && total > 0) {
+				$('status-progress').value = cur; $('status-progress').max = total;
+				$('status-text').textContent = `Loading the sky… ${(cur / 1048576).toFixed(0)} of ${(total / 1048576).toFixed(0)} MB`;
+			}
+		},
+	}).then(() => $('status').remove(), (err) => {
+		$('status-text').textContent = String(err && err.message || err);
+		$('status-progress').remove();
+	});
+}
+}
+</script>
+</body>
+</html>
