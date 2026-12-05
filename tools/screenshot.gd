@@ -13,6 +13,7 @@ extends SceneTree
 ##   godot --path . -s res://tools/screenshot.gd
 
 const Clouds = preload("res://addons/overcast/overcast_clouds.gd")
+const _Towers = preload("res://addons/overcast/overcast_towers.gd")
 
 
 func _initialize() -> void:
@@ -102,7 +103,8 @@ func _run() -> void:
 		demo._yaw = v[2]
 		demo._pitch = v[1]
 		demo.camera.position = v[0]
-		for i in 30:
+		# Long enough for the thunderheads' atlas to be drawn whole.
+		for i in maxi(30, _Towers.STRIPS + 4):
 			await process_frame
 		if OS.get_environment("STRIKE") == "1":
 			weather.strike(7)

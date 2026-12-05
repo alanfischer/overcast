@@ -40,11 +40,12 @@ Each layer runs from heaped to a sheet, so a forecast blends between kinds rathe
 - Low (`cloud_sheet`): cumulus, stratocumulus, stratus. Ground shadows follow.
 - Middle (`mid_cloud_sheet`): altocumulus, altostratus, the sun behind it as through frosted glass.
 - High (`cirrus_sheet`): cirrus, cirrostratus with the 22° halo.
-- `cloud_towering`: thunderheads painted round the horizon, towering cumulus then cumulonimbus
-  with anvils and rain curtains. Overhead, a thunderstorm stays the storm deck.
+- `cloud_towering`: ray-marched thunderheads round the horizon, towering cumulus then
+  cumulonimbus with anvils, mammatus and rain shafts, carried by the wind and cached in an atlas.
+  Overhead, a thunderstorm stays the storm deck.
 
-Not done: cirrocumulus (the middle layer's puffs, smaller and higher), and thunderheads in the
-ray-marched layer. Only the low layer ray-marches.
+Not done: cirrocumulus (the middle layer's puffs, smaller and higher); fibrous striations at the
+far end of an anvil; lightning inside the thunderheads by night; storms that grow and decay.
 
 ## 4. Real weather
 

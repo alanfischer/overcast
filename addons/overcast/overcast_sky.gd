@@ -18,6 +18,7 @@ const _SOLAR_SYSTEM := "res://addons/overcast/solar_system.tres"
 const MAX_BODIES := 16
 const _SkyShader = preload("res://addons/overcast/shaders/sky.gdshader")
 const _LutShader = preload("res://addons/overcast/shaders/atmosphere_lut.gdshader")
+const _Towers = preload("res://addons/overcast/overcast_towers.gd")
 ## The air's light, drawn into a texture this size whenever the sun or the air changes: the step
 ## below the sun in the top half, the step above in the bottom.
 const _LUT_SIZE := Vector2i(256, 256)
@@ -79,6 +80,7 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 		drawing = on
 		_started = true
 		_sync_layer()
+		_sync_towers()
 ## Hours, 0 to 24: noon is the day as the shader parameters have it, the sun sets at 18 and rises
 ## at 6, and night is full from 20 to 4.
 @export_range(0.0, 24.0, 0.05, "suffix:h") var time_of_day := 12.0:
@@ -285,6 +287,7 @@ var cloud_towering: float:
 		return _float_param(&"cloud_towering")
 	set(v):
 		set("shader_parameter/cloud_towering", v)
+		_sync_towers()
 ## How much of the sun's light the cloud over the low layer, and fog under it, take off the
 ## ground, evenly, 0 to 1.
 var veil: float:
@@ -317,6 +320,8 @@ var _mist := 0.0
 var _air_horizon := Color.BLACK
 ## The viewport atmosphere_lut.gdshader draws in, and what it holds; none until the air lights a sky.
 var _lut := {}
+## Draws the thunderheads into the atlas the sky looks them up in, while there are any.
+var _towers: _Towers
 var _air_inputs := []
 ## air_at for the steps either side of the sun's height.
 var _air_steps := []
@@ -365,6 +370,7 @@ func _init(params: Dictionary = {}, sky_shader: Shader = null) -> void:
 func _start() -> void:
 	_started = true
 	_sync_light()
+	_sync_towers()
 
 
 ## The Yale Bright Star Catalogue, as tools/bake_stars.gd lays it out: made once.
@@ -380,6 +386,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		_Clouds._release(_id)
 		_free_lut(_lut)  # static: a RefCounted's own methods are out of reach by now
+		if _towers:
+			_towers.free_atlases()
 
 
 ## Shader parameters and properties by name, at once. An unknown name is an error rather than a
@@ -972,7 +980,30 @@ static func _air_sky(dir: Vector3, sun: Vector3, haze: float) -> Color:
 func _sync_heights() -> void:
 	RenderingServer.material_set_param(get_rid(), &"mid_cloud_rise", mid_cloud_height / cloud_height)
 	RenderingServer.material_set_param(get_rid(), &"cirrus_rise", cirrus_height / cloud_height)
+	RenderingServer.material_set_param(get_rid(), &"towering_base", cloud_height)
 	_sync_air()
+
+
+## Thunderheads are drawn into their atlas while a drawing sky has any.
+func _sync_towers() -> void:
+	var on := _started and drawing and _float_param(&"cloud_towering") > 0.0
+	var tree := Engine.get_main_loop() as SceneTree
+	if on:
+		_Clouds._want_volume()
+		if _towers == null:
+			_towers = _Towers.new(get_rid())
+		if tree and not tree.process_frame.is_connected(_tick_towers):
+			tree.process_frame.connect(_tick_towers)
+	else:
+		if tree and tree.process_frame.is_connected(_tick_towers):
+			tree.process_frame.disconnect(_tick_towers)
+		if _towers:
+			_towers.free_atlases()
+			_towers = null
+
+
+func _tick_towers() -> void:
+	_towers.tick()
 
 
 ## The cloud as `conditions` give it: each layer's cover, base and kind, and the thunderheads.
@@ -1040,6 +1071,8 @@ func _drift() -> Vector2:
 
 
 func _sync_drift() -> void:
+	var w := _told_wind if _told_wind.is_finite() else wind_aloft
+	RenderingServer.material_set_param(get_rid(), &"towering_wind", Vector2(w.x, w.z))
 	if _started and drawing:
 		_Clouds._set_drift(_id, _drift())
 
