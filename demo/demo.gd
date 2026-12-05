@@ -24,6 +24,8 @@ const ROOF := ["weathered_brown_planks", 1.8]
 
 ## The sky in the scene's WorldEnvironment, which the weather finds by itself.
 var sky: SkyScript
+## The huts and the fence; off, an open field (the web viewer's).
+var buildings := true
 var _surfaces := {}
 ## What real weather sets that no slider puts back.
 const _UNSLID := [&"cloud_amount", &"cloud_height", &"mid_cloud_height", &"cirrus_height"]
@@ -38,10 +40,11 @@ func _ready() -> void:
 
 	var field := _add_box(Vector3(FIELD, 1, FIELD), Vector3(0, -0.5, 0), _surface(GROUND))
 	field.set_shader_parameter("vary", true)
-	for hut in [Vector3(0, 0, -12), Vector3(14, 0, -6), Vector3(-12, 0, -20)]:
-		_add_hut(hut)
-	# A solid fence across the wind, which (unlike the huts on their posts) snow drifts behind.
-	_add_box(Vector3(0.2, 1.5, 8.0), Vector3(-6, 0.75, -3), _surface(ROOF))
+	if buildings:
+		for hut in [Vector3(0, 0, -12), Vector3(14, 0, -6), Vector3(-12, 0, -20)]:
+			_add_hut(hut)
+		# A solid fence across the wind, which (unlike the huts on their posts) snow drifts behind.
+		_add_box(Vector3(0.2, 1.5, 8.0), Vector3(-6, 0.75, -3), _surface(ROOF))
 
 	# Physics has to have the boxes before the rain floor can be traced against them. A scene built
 	# in the editor would bake it there instead (the weather's Bake Rain Floor).
