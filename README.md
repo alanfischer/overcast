@@ -12,6 +12,11 @@ renderer, including Compatibility and Mobile.
 ![Snow: flakes, a pale sky, and snow lying everywhere but under the roofs](docs/snow.png)
 ![Just after sunset, the sky lit by the air: clouds still catching the sun](docs/sunset.png)
 
+**[Try it in your browser](https://alan.fish/overcast-godot/):** click anywhere on the
+map and see the sky there now (or at any time you pick), with the clouds from Open-Meteo's forecast and NASA's
+satellite. Drag the sky or the white dot on the map to look around. The page is `web/`, exported by
+`.github/workflows/pages.yml`.
+
 ## Quick start
 
 Copy `addons/overcast/` into your project and enable the plugin. The plugin declares Overcast's
