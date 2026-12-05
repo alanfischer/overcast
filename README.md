@@ -94,9 +94,13 @@ switches, and a mode where showers come and go on their own.
   layer from cumulus through stratocumulus to stratus, ground shadows and all; `mid_cloud_sheet`
   the middle from altocumulus to altostratus, the sun behind it as through frosted glass;
   `cirrus_sheet` the cirrus to cirrostratus, with the 22° halo round the sun or moon.
-  `cloud_towering` raises thunderheads round the horizon: towering cumulus, then cumulonimbus with
-  anvils and rain hanging under them. The low layer shades the ground in patches; the middle layer
-  and cirrostratus dim the sun evenly (`veil`).
+  `cloud_towering` raises thunderheads round the horizon, ray-marched volumes tens of kilometres off
+  that ride the wind and come nearer as the camera travels toward them (at `world_scale`): towering
+  cumulus, then cumulonimbus with anvils streaming downwind, mammatus and rain hanging under them,
+  lit through the air with the sunset reddening their tops. They are marched into an atlas a storm
+  per cell and drawn again only when the light or weather changes or they have moved a couple of
+  kilometres, so between redraws they cost next to nothing. The low layer shades the ground in
+  patches; the middle layer and cirrostratus dim the sun evenly (`veil`).
 - **`OvercastConditions`**: the weather at one moment as forecasts give it: cover and base of a
   low, a middle and a high layer, rain, temperature and wind. Set it as an OvercastWeather's
   `conditions` and the weather and its sky follow it; `OvercastConditions.blend` goes between two.

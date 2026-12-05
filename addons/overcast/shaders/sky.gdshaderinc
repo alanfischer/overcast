@@ -114,6 +114,7 @@ uniform float atmosphere_blend = 0.0;
 #include "res://addons/overcast/shaders/flash.gdshaderinc"
 #include "res://addons/overcast/shaders/noise.gdshaderinc"
 #include "res://addons/overcast/shaders/clouds.gdshaderinc"
+#include "res://addons/overcast/shaders/atmosphere.gdshaderinc"
 #include "res://addons/overcast/shaders/color_space.gdshaderinc"
 
 const vec3 OVERCAST_LUMA = vec3(0.299, 0.587, 0.114);
@@ -535,115 +536,26 @@ vec4 overcast_higher_cloud(vec3 eye_dir, vec3 cam, vec3 sun, vec3 col, vec3 ambi
 	return vec4(out_col, out_cover);
 }
 
-float overcast_smin(float a, float b, float k) {
-	float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-	return mix(b, a, h) - k * h * (1.0 - h);
-}
+// What lights the sky along a view direction, and the colours it is lit in: overcast_air works
+// them out once for the sky and the thunderheads' atlas alike.
+struct OvercastLight {
+	vec3 sun;        // toward what lights the sky now, sun or moon
+	vec2 flat_eye;
+	float sun_bearing;
+	float sun_side;
+	vec3 zen;
+	vec3 hor;
+	vec3 sun_col;
+	vec3 cloud_col;
+	vec3 ambient;    // the sky's light on the shadowed side of a cloud
+	float stars;
+	float sky_lum;
+	float storm_lum;
+};
 
-// Thunderheads far off round the horizon (cloud_towering): towers of heaped lobes, the biggest
-// spreading into a flat-topped anvil downwind, their tops lit by the air at their height. Colour
-// over `col`, and how much they cover.
-vec4 overcast_towers(vec3 eye_dir, vec3 sun, vec3 ambient, vec3 cloud_col, vec3 sun_col, vec3 col) {
-	float e = asin(clamp(eye_dir.y, -1.0, 1.0));
-	if (cloud_towering <= 0.0 || e > 0.45 || e < -0.05) {
-		return vec4(col, 0.0);
-	}
-	float az = atan(eye_dir.x, -eye_dir.z);
-	float sun_az = atan(sun.x, -sun.z);
-	vec3 skylit = overcast_skylit(ambient) * 0.75;
-	float anvil_amount = smoothstep(0.5, 1.0, cloud_towering);
-	vec3 out_col = col;
-	float out_cover = 0.0;
-	for (int i = 0; i < 5; i++) {
-		float fi = float(i);
-		float h = overcast_hash12(vec2(fi, 7.1));
-		// More of them as it rises, and taller.
-		if (h > cloud_towering) {
-			continue;
-		}
-		float centre = overcast_hash12(vec2(fi, 2.3)) * TAU + length(overcast_cloud_drift) * 0.02;
-		float top = mix(0.07, 0.2, overcast_hash12(vec2(fi, 5.9))) * mix(0.5, 1.0, cloud_towering);
-		// In units of the cloud's height: x across, y up from the horizon.
-		vec2 p = vec2(mod(az - centre + PI, TAU) - PI, e) / top;
-		if (abs(p.x) > 2.8 || p.y > 1.3) {
-			continue;
-		}
-		float sdf = 1e3;
-		// Each lobe a ball, their surface normals blended by nearness: they shade the bulges.
-		vec3 normal_sum = vec3(0.0);
-		float nearest = 1e3;
-		for (int j = 0; j < 6; j++) {
-			float fj = float(j);
-			float r = mix(0.55, 0.26, fj / 5.0) * mix(0.85, 1.2, overcast_hash12(vec2(fi, fj + 20.0)));
-			vec2 c = vec2((overcast_hash12(vec2(fi, fj + 40.0)) - 0.5) * mix(0.9, 0.3, fj / 5.0), 0.1 + fj * 0.15);
-			float dl = length(p - c) - r;
-			nearest = min(nearest, dl);
-			vec2 n = clamp((p - c) / r, vec2(-1.0), vec2(1.0));
-			normal_sum += normalize(vec3(n, sqrt(max(1.0 - dot(n, n), 0.0)) + 0.05)) * exp(-max(dl, -0.3) * 18.0);
-			sdf = overcast_smin(sdf, dl, 0.12);
-		}
-		vec3 normal = normalize(normal_sum + vec3(0.0, 0.0, 1e-4));
-		if (anvil_amount > 0.0) {
-			float downwind = overcast_hash12(vec2(fi, 9.4)) > 0.5 ? 1.0 : -1.0;
-			float reach = mix(1.3, 2.0, h);
-			// Out of the crown, thinning downwind; flat on top where the storm meets the stratosphere.
-			vec2 q = p - vec2(downwind * reach * 0.45, 0.93);
-			float slab = (length(q / vec2(reach * 0.65, 0.17 + 0.15 * (1.0 - abs(q.x) / reach))) - 1.0) * 0.17;
-			float hood = (length((p - vec2(downwind * 0.2, 0.86)) / vec2(0.8, 0.26)) - 1.0) * 0.26;
-			float anvil = max(overcast_smin(slab, hood, 0.12), p.y - 1.02);
-			normal = normalize(mix(normal, vec3(0.0, 0.6, 0.8), smoothstep(0.05, -0.05, anvil - nearest) * anvil_amount));
-			sdf = mix(sdf, overcast_smin(sdf, anvil, 0.1), anvil_amount);
-		}
-		float billow = overcast_vnoise(p * 9.0 + fi * 13.0) - 0.5;
-		billow += (overcast_vnoise(p * 22.0 + fi * 7.0) - 0.5) * 0.5;
-		sdf += billow * 0.05;
-		// A flat base, as cumulus have, a little over the horizon this far off.
-		float base = 0.07 + 0.01 * billow;
-		float column = sdf;
-		sdf = max(sdf, base - p.y);
-		float inside = 1.0 - smoothstep(-0.012, 0.012, sdf);
-		// Under a cumulonimbus, its rain: a grey curtain from the base to the ground.
-		float curtain = anvil_amount * smoothstep(0.02, -0.12, column) * step(p.y, base)
-			* (0.45 + 0.55 * cloud_tex(vec2(p.x * 5.0 - p.y * 2.0, 0.3) + fi));
-		if (curtain > 0.0) {
-			out_col = mix(out_col, skylit * 0.9, curtain * 0.55);
-		}
-		if (inside <= 0.0) {
-			continue;
-		}
-		// Cauliflower: small bulges on the lobes, tilting the surface their way.
-		vec2 fp = p * 1.6 + fi * 3.7;
-		float f0 = cloud_tex(fp);
-		vec2 grad = vec2(cloud_tex(fp + vec2(0.04, 0.0)), cloud_tex(fp + vec2(0.0, 0.04))) - f0;
-		normal = normalize(normal - vec3(grad * 9.0, 0.0));
-		// Lit full face on with the sun behind us, on one side with it to the side, dark against
-		// it but for a silver edge; brighter toward the top, which stands high in the sun's light.
-		float rel = sun_az - centre;
-		float facing = 0.5 - 0.5 * cos(rel);
-		float up_frac = clamp(p.y, 0.0, 1.0);
-		// The sun in the cloud's own frame: x across, y up, z toward us.
-		float sun_flat = sqrt(max(1.0 - sun.y * sun.y, 0.0));
-		vec3 to_sun = vec3(sin(rel) * sun_flat, sun.y, -cos(rel) * sun_flat);
-		float lambert = clamp(dot(normal, to_sun) * 0.75 + 0.25, 0.0, 1.0);
-		float light = clamp(lambert + billow * 0.12, 0.0, 1.0) * mix(0.6, 1.0, up_frac);
-		vec3 air = mix(atmosphere_cloud_light, atmosphere_high_light, up_frac);
-		vec3 sunlit = overcast_cloud_lit(cloud_col, sun_col, air);
-		vec3 c = mix(skylit, sunlit, light * light_strength);
-		float rim = (1.0 - smoothstep(0.0, 0.04, -sdf)) * (1.0 - facing) * smoothstep(-0.3, 0.6, cos(rel));
-		c += sunlit * rim * 0.6 * light_strength;
-		// Far off: their feet lost in the haze, their tops clearer.
-		c = mix(c, col, mix(0.5, 0.08, smoothstep(0.0, 0.5, up_frac)));
-		out_col = mix(out_col, c, inside);
-		out_cover = max(out_cover, inside);
-	}
-	return vec4(out_col, out_cover);
-}
-
-// The sky along eye_dir (unit, world space) seen from `cam` (world space), at pixel `frag`.
-// storm_cover and storm_body come back for overcast_sky_flash: where storm cloud is, and how
-// thick. `clouds` false skips the cloud layer, for a cheap pass such as a radiance cubemap.
-vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float storm_cover,
-		out float storm_body) {
+// The clear sky along eye_dir: the air, greyed by the storm, without stars, sun or cloud; and in
+// `L` the light everything over it is lit by.
+vec3 overcast_air(vec3 eye_dir, out OvercastLight L) {
 	vec3 sun = length(light_dir) > 0.0 ? normalize(light_dir) : normalize(sun_dir);
 	float up = eye_dir.y;
 	vec2 flat_eye = normalize(eye_dir.xz + vec2(1e-5));
@@ -696,6 +608,100 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		smoothstep(0.0, 0.1, up));
 	col = mix(col, vec3(storm_lum) * mix(0.55, 1.0, snowy), storm);
 
+	L.sun = sun;
+	L.flat_eye = flat_eye;
+	L.sun_bearing = sun_bearing;
+	L.sun_side = sun_side;
+	L.zen = zen;
+	L.hor = hor;
+	L.sun_col = sun_col;
+	L.cloud_col = cloud_col;
+	// The sky lights the shadowed side of a cloud, so it takes the sky's colour rather than a grey.
+	L.ambient = mix(zen, hor, 0.5);
+	L.stars = stars;
+	L.sky_lum = sky_lum;
+	L.storm_lum = storm_lum;
+	return col;
+}
+
+#include "res://addons/overcast/shaders/towers.gdshaderinc"
+
+// Thunderheads far off (cloud_towering, towers.gdshaderinc), marched into tower_atlas by
+// OvercastTowers, a cell per storm: looked up here over `col`, the farthest first. The atlas was
+// drawn with the storms where towering_carried put them; the wind and the viewer at `cam` have
+// moved them since, so each is looked up slid round and grown or shrunk by how much nearer it has
+// come. Colour, and how much they cover.
+vec4 overcast_towers(vec3 eye_dir, vec3 cam, vec3 col) {
+	if (cloud_towering <= 0.0 || storm >= 1.0 || eye_dir.y > 0.7 || eye_dir.y < -0.035) {
+		return vec4(col, 0.0);
+	}
+	vec2 carried = tower_carried(cloud_wind(), cam);
+	float az = atan(eye_dir.x, -eye_dir.z);
+	float el = asin(clamp(eye_dir.y, -1.0, 1.0));
+	vec2 cell_px = vec2(textureSize(tower_atlas, 0)) / vec2(float(TOWER_COLUMNS), float(TOWER_ROWS));
+	float order[TOWER_SLOTS];
+	vec2 at[TOWER_SLOTS];
+	int hits = 0;
+	for (int i = 0; i < TOWER_SLOTS; i++) {
+		order[i] = -1.0;
+		Tower drawn = tower_slot(i, towering_carried);
+		if (drawn.seen <= 0.0) {
+			continue;
+		}
+		vec4 w = tower_window(drawn);
+		Tower now = tower_slot(i, carried);
+		// Slid by how far its centre has moved across the sky since it was drawn, and grown by
+		// how much nearer it is: what it spans goes as one over how far off it is.
+		float moved = mod(atan(now.at.x, -now.at.y) - w.x + PI, TAU) - PI;
+		float nearer = length(now.at) / max(length(drawn.at), 1e-3);
+		float u = (mod(az - moved - w.x + PI, TAU) - PI) * nearer / w.y * 0.5 + 0.5;
+		float v = (w.w - el * nearer) / (w.w - w.z);
+		if (u <= 0.0 || u >= 1.0 || v <= 0.0 || v >= 1.0) {
+			continue;
+		}
+		order[i] = length(now.at);
+		at[i] = clamp(vec2(u, v), 0.5 / cell_px, 1.0 - 0.5 / cell_px);
+		hits++;
+	}
+	vec3 out_col = col;
+	float cover = 0.0;
+	for (int k = 0; k < hits; k++) {
+		int pick = -1;
+		for (int i = 0; i < TOWER_SLOTS; i++) {
+			if (order[i] >= 0.0 && (pick < 0 || order[i] > order[pick])) {
+				pick = i;
+			}
+		}
+		order[pick] = -1.0;
+		vec2 cell = vec2(float(pick % TOWER_COLUMNS), float(pick / TOWER_COLUMNS));
+		vec4 m = texture(tower_atlas, (cell + at[pick]) / vec2(float(TOWER_COLUMNS), float(TOWER_ROWS)));
+		m.rgb /= TOWER_ATLAS_SCALE;
+		out_col = out_col * (1.0 - m.a) + m.rgb;
+		cover = 1.0 - (1.0 - cover) * (1.0 - m.a);
+	}
+	return vec4(out_col, cover);
+}
+
+// The sky along eye_dir (unit, world space) seen from `cam` (world space), at pixel `frag`.
+// storm_cover and storm_body come back for overcast_sky_flash: where storm cloud is, and how
+// thick. `clouds` false skips the cloud layer, for a cheap pass such as a radiance cubemap.
+vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float storm_cover,
+		out float storm_body) {
+	OvercastLight L;
+	vec3 col = overcast_air(eye_dir, L);
+	vec3 sun = L.sun;
+	float up = eye_dir.y;
+	vec2 flat_eye = L.flat_eye;
+	float sun_bearing = L.sun_bearing;
+	float sun_side = L.sun_side;
+	vec3 zen = L.zen;
+	vec3 hor = L.hor;
+	vec3 sun_col = L.sun_col;
+	vec3 cloud_col = L.cloud_col;
+	float stars = L.stars;
+	float sky_lum = L.sky_lum;
+	float storm_lum = L.storm_lum;
+
 	// The air alone, for what the moon's dark side hides the stars with.
 	vec3 air_col = col;
 	// Stars before clouds and sun, so both occlude them.
@@ -712,8 +718,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	storm_cover = 0.0;
 	storm_body = 0.0;
 	float sun_hidden = 0.0;
-	// The sky lights the shadowed side of a cloud, so it takes the sky's colour rather than a grey.
-	vec3 ambient = mix(zen, hor, 0.5);
+	vec3 ambient = L.ambient;
 	if (clouds && storm < 1.0) {
 		if (up > 0.0) {
 			vec4 higher = overcast_higher_cloud(eye_dir, cam, sun, col, ambient, cloud_col, sun_col);
@@ -721,7 +726,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			sun_hidden = higher.a;
 		}
 		// Their feet run a little under the horizon, where a level's own ground edge often is.
-		vec4 towers = overcast_towers(eye_dir, sun, ambient, cloud_col, sun_col, col);
+		vec4 towers = overcast_towers(eye_dir, cam, col);
 		col = towers.rgb;
 		sun_hidden = max(sun_hidden, towers.a);
 	}

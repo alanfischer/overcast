@@ -104,6 +104,9 @@ func _run() -> void:
 		demo.camera.position = v[0]
 		for i in 30:
 			await process_frame
+		while not demo.sky.settled():
+			await process_frame
+		await RenderingServer.frame_post_draw
 		if OS.get_environment("STRIKE") == "1":
 			weather.strike(7)
 			for i in 3:

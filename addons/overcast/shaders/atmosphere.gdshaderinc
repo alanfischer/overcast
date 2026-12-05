@@ -55,6 +55,13 @@ float atmo_chapman(float x, float h, float mu) {
 	return 2.0 * sqrt(x0) * exp(x - x0) - c / (1.0 - c * mu) * exp(-h);
 }
 
+// The air's optical depth by colour, Rayleigh and haze (no ozone), from `h` metres up out of its
+// top along a ray at cosine `mu` to the zenith.
+vec3 atmo_depth(float h, float mu, float haze) {
+	return ATMO_RAYLEIGH * ATMO_RAYLEIGH_H * atmo_chapman(ATMO_GROUND / ATMO_RAYLEIGH_H, h / ATMO_RAYLEIGH_H, mu)
+		+ vec3(ATMO_MIE * 1.11 * haze * ATMO_MIE_H * atmo_chapman(ATMO_GROUND / ATMO_MIE_H, h / ATMO_MIE_H, mu));
+}
+
 // The sunlight left at p after the air between it and the sun: none where the planet is between.
 vec3 atmo_sunlight(vec3 p, vec3 sun, float haze) {
 	float r = length(p);
@@ -63,8 +70,7 @@ vec3 atmo_sunlight(vec3 p, vec3 sun, float haze) {
 		return vec3(0.0);
 	}
 	float h = r - ATMO_GROUND;
-	vec3 depth = ATMO_RAYLEIGH * ATMO_RAYLEIGH_H * atmo_chapman(ATMO_GROUND / ATMO_RAYLEIGH_H, h / ATMO_RAYLEIGH_H, mu)
-		+ vec3(ATMO_MIE * 1.11 * haze * ATMO_MIE_H * atmo_chapman(ATMO_GROUND / ATMO_MIE_H, h / ATMO_MIE_H, mu));
+	vec3 depth = atmo_depth(h, mu, haze);
 	// Ozone, a layer 25 km up holding 15 km of it at peak density: the column times the slant
 	// it is crossed at, below it once and, from above on a falling ray, twice.
 	float r_oz = ATMO_GROUND + 25e3;

@@ -49,6 +49,11 @@ static func set_volumetric(enabled: bool) -> void:
 		_set_global("overcast_volume", _volume_texture())
 
 
+## OvercastSky's: thunderheads are marched through the volume noise, so build it now.
+static func _want_volume() -> void:
+	_set_global("overcast_volume", _volume_texture())
+
+
 ## OvercastSky's: the sky with instance id `owner` takes the layer. `sun_dir` toward the sun,
 ## `height` metres over the origin, `scale` noise units per height, `drift` noise units per second
 ## the wind carries the pattern, `softness` of the edges.
@@ -59,7 +64,7 @@ static func _claim(owner: int, sun_dir: Vector3, height: float, scale: float, dr
 		_drawing.append(owner)
 	_owner = owner
 	_set_global("overcast_noise", _noise_texture())
-	if _volumetric:
+	if _volumetric or _volume:
 		_set_global("overcast_volume", _volume_texture())
 	_set_global("overcast_sun_dir", sun_dir.normalized())
 	_set_global("overcast_height", height)
@@ -190,14 +195,16 @@ static func _noise_texture() -> Texture2D:
 	var r := _fbm(7, false, 8.0 / 512.0, 6).get_seamless_image(512, 512)
 	var g := _fbm(11, true, 24.0 / 512.0, 2).get_seamless_image(512, 512)
 	var img := Image.create_from_data(512, 512, false, Image.FORMAT_RG8,
-		_interleave(_bytes(r), _bytes(g)))
+		_interleave([_bytes(r), _bytes(g)]))
 	img.generate_mipmaps()
 	_noise = ImageTexture.create_from_image(img)
 	return _noise
 
 
 ## Tiling 3D noise for the volumetric clouds: perlin-worley in r (shape: billows where worley
-## cells are), worley distance in g (detail that erodes the edges).
+## cells are), worley distance in g (detail that erodes the edges); and for the thunderheads,
+## one octave of worley distance each in b and a, 4 and 9 cells a tile, the round lobes heaped
+## cloud is made of.
 static func _volume_texture() -> Texture3D:
 	if _volume:
 		return _volume
@@ -205,16 +212,18 @@ static func _volume_texture() -> Texture3D:
 	var perlin := _fbm(3, false, 4.0 / N, 4).get_seamless_image_3d(N, N, N)
 	var cells := _fbm(5, true, 6.0 / N, 3).get_seamless_image_3d(N, N, N)
 	var fine := _fbm(9, true, 8.0 / N, 3).get_seamless_image_3d(N, N, N)
+	var lobes := _fbm(13, true, 4.0 / N, 1).get_seamless_image_3d(N, N, N)
+	var small_lobes := _fbm(17, true, 9.0 / N, 1).get_seamless_image_3d(N, N, N)
 	var slices: Array[Image] = []
 	for z in N:
 		var pd := _bytes(perlin[z])
 		var cd := _bytes(cells[z])
 		for i in pd.size():
 			pd[i] = clampi(int((pd[i] * 0.45 + (255 - cd[i]) * 0.55 - 25.0) * 1.25), 0, 255)
-		slices.append(Image.create_from_data(N, N, false, Image.FORMAT_RG8,
-			_interleave(pd, _bytes(fine[z]))))
+		slices.append(Image.create_from_data(N, N, false, Image.FORMAT_RGBA8,
+			_interleave([pd, _bytes(fine[z]), _bytes(lobes[z]), _bytes(small_lobes[z])])))
 	var tex := ImageTexture3D.new()
-	tex.create(Image.FORMAT_RG8, N, N, N, false, slices)
+	tex.create(Image.FORMAT_RGBA8, N, N, N, false, slices)
 	_volume = tex
 	return _volume
 
@@ -236,10 +245,12 @@ static func _bytes(img: Image) -> PackedByteArray:
 	return img.get_data()
 
 
-static func _interleave(r: PackedByteArray, g: PackedByteArray) -> PackedByteArray:
-	var rg := PackedByteArray()
-	rg.resize(r.size() * 2)
-	for i in r.size():
-		rg[i * 2] = r[i]
-		rg[i * 2 + 1] = g[i]
-	return rg
+static func _interleave(channels: Array[PackedByteArray]) -> PackedByteArray:
+	var n := channels.size()
+	var out := PackedByteArray()
+	out.resize(channels[0].size() * n)
+	for c in n:
+		var ch := channels[c]
+		for i in ch.size():
+			out[i * n + c] = ch[i]
+	return out
