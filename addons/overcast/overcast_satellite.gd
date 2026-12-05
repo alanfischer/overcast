@@ -34,6 +34,8 @@ const _STEPS_BACK := 6
 const SPAN := 200000.0
 const _SIZE := 160
 const _RETRY := 60.0
+## Degrees the place moves before the frame laid is taken up as another place's.
+const _MOVED := 0.05
 const _METRES_PER_DEGREE := 111320.0
 ## °C under clear ground over which a pixel goes from clear to cloud.
 const _CLOUD_COLDER := Vector2(9.0, 16.0)
@@ -60,6 +62,7 @@ var _colormap := []
 var _colors := {}
 var _busy := false
 var _asked := []  # the place and frame last fetched for
+var _at := Vector2.INF  # the place the frames are for
 var _retry_at := -INF
 
 
@@ -76,10 +79,18 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	var w := _target()
 	var sky := w.current_sky() if w else null
-	if not enabled or sky == null or not sky.placed or _busy:
+	if not enabled or sky == null or not sky.placed:
+		return
+	var place := Vector2(sky.latitude, sky.longitude)
+	if place.distance_to(_at) > _MOVED:
+		# Another place's cloud is not here, nor is the frame on its way.
+		_at = place
+		_clear()
+		_retry_at = -INF
+	if _busy:
 		return
 	var now := Time.get_unix_time_from_system()
-	var asked := [Vector2(sky.latitude, sky.longitude), frame_time(sky.unix_time, now)]
+	var asked := [place, frame_time(sky.unix_time, now)]
 	if asked != _asked and now >= _retry_at:
 		_fetch(w, asked[0], asked[1])
 
@@ -122,6 +133,8 @@ func _fetch(w: OvercastWeather, place: Vector2, want: int) -> void:
 	if error.is_empty():
 		for i in _STEPS_BACK:
 			var got := await _download(_url(layer, place, t))
+			if _asked != [place, want]:
+				break
 			if got.is_empty():
 				error = "imagery request failed"
 				break
@@ -141,7 +154,7 @@ func _fetch(w: OvercastWeather, place: Vector2, want: int) -> void:
 		if map == null and error.is_empty():
 			error = "no frame near %s" % Time.get_datetime_string_from_unix_time(want)
 	_busy = false
-	if not is_inside_tree() or not enabled:
+	if not is_inside_tree() or not enabled or _asked != [place, want]:
 		return
 	if map == null:
 		_retry_at = Time.get_unix_time_from_system() + _RETRY

@@ -28,8 +28,10 @@ const _STEP := 10.0
 const _CLOUD_TURN := 0.75
 const _CLOUD := [&"low_cover", &"low_base", &"low_sheet", &"towering", &"mid_cover", &"mid_base",
 	&"mid_sheet", &"high_cover", &"high_base", &"high_sheet"]
-## Degrees the place moves before it is fetched again.
+## Degrees the place moves before it is fetched again, and the seconds since the last fetch
+## before a move may fetch.
 const _MOVED := 0.05
+const _MOVE_GAP := 2.0
 ## Precipitation (mm an hour) that is a downpour: OvercastWeather.rain 1.
 const _DOWNPOUR := 10.0
 ## Millimetres of water in a centimetre of fresh snow, as Open-Meteo counts it.
@@ -74,8 +76,9 @@ func _process(_delta: float) -> void:
 	var t := sky.unix_time
 	var place := Vector2(sky.latitude, sky.longitude)
 	var now := Time.get_unix_time_from_system()
-	if not _covers(t) or place.distance_to(_place) > _MOVED \
-			or (t > now - 2 * 86400.0 and now - _fetched_at > refresh):
+	if place.distance_to(_place) > _MOVED:
+		_moved(place)
+	if not _covers(t) or (t > now - 2 * 86400.0 and now - _fetched_at > refresh):
 		_fetch(t, place, now)
 	if _covers(t) and (not absf(t - _shown.x) < _STEP or sky.north != _shown.y):
 		_shown = Vector2(t, sky.north)
@@ -123,7 +126,6 @@ func _fetch(t: float, place: Vector2, now: float) -> void:
 	if not api_key.is_empty():
 		url += "&apikey=" + api_key.uri_encode()
 	if _http.request(url, ["User-Agent: overcast-godot"]) == OK:
-		_place = place
 		_fetched_at = now
 		# Not again soon, answered or not: hours that still miss the moment would ask at once.
 		_retry_at = now + _RETRY
@@ -146,8 +148,16 @@ func _on_response(result: int, code: int, _headers: PackedStringArray, body: Pac
 
 func _failed(message: String) -> void:
 	_retry_at = Time.get_unix_time_from_system() + _RETRY
-	_place = Vector2.INF
 	failed.emit(message)
+
+
+## Somewhere else: the hours were another place's, and so is any answer on its way.
+func _moved(place: Vector2) -> void:
+	_http.cancel_request()
+	_place = place
+	times = PackedFloat64Array()
+	hours = []
+	_retry_at = _fetched_at + _MOVE_GAP
 
 
 ## `c` in a world whose north is turned `north` degrees from -Z, clockwise seen from above

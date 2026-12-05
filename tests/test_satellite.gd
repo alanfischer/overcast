@@ -4,6 +4,16 @@ const Satellite = preload("res://addons/overcast/overcast_satellite.gd")
 const SkyScript = preload("res://addons/overcast/overcast_sky.gd")
 const Clouds = preload("res://addons/overcast/overcast_clouds.gd")
 const Globals = preload("res://addons/overcast/overcast_globals.gd")
+const Weather = preload("res://addons/overcast/overcast_weather.gd")
+
+
+## Asks nothing of NASA: notes where it would have.
+class AskingSatellite extends Satellite:
+	var asked := []
+
+	func _fetch(_w: OvercastWeather, place: Vector2, want: int) -> void:
+		_asked = [place, want]
+		asked.append(place)
 
 ## A colour map as GIBS writes one: white for the coldest, a colour, then a grey ramp.
 const XML := """<ColorMaps><ColorMap><Entries>
@@ -96,3 +106,25 @@ func test_a_cover_map_is_laid_and_taken_up() -> void:
 	sky.set_cover_map(map, 200000.0)
 	sky.drawing = false
 	assert_eq(Globals.value("overcast_cover_map_place").z, 0.0, "gone with the sky that laid it")
+
+
+func test_a_move_takes_up_the_last_places_frame() -> void:
+	var w: Weather = _keep(Weather.new())
+	var sky := SkyScript.new()
+	sky.latitude = 10.0
+	sky.longitude = -100.0
+	sky.placed = true
+	w.sky = sky
+	var s: AskingSatellite = _keep(AskingSatellite.new())
+	s.weather = w
+	s.enabled = true
+	s._process(0.0)
+	assert_eq(s.asked, [Vector2(10.0, -100.0)], "asked for the place")
+	s.frame = 1
+	w.set_cover_map(ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_L8)), Satellite.SPAN)
+	s._retry_at = Time.get_unix_time_from_system() + 60.0
+	sky.longitude = -90.0
+	s._process(0.0)
+	assert_eq(w._cover_map, null, "moved, the frame laid was another place's")
+	assert_eq(s.frame, 0, "and is gone")
+	assert_eq(s.asked, [Vector2(10.0, -100.0), Vector2(10.0, -90.0)], "the new place asked for at once")

@@ -1,6 +1,16 @@
 extends "res://tests/suite.gd"
 
 const Forecast = preload("res://addons/overcast/overcast_forecast.gd")
+const Weather = preload("res://addons/overcast/overcast_weather.gd")
+const SkyScript = preload("res://addons/overcast/overcast_sky.gd")
+
+
+## Asks nothing of Open-Meteo: notes where it would have.
+class AskingForecast extends Forecast:
+	var asked := []
+
+	func _fetch(_t: float, place: Vector2, _now: float) -> void:
+		asked.append(place)
 
 
 ## Two hours as Open-Meteo sends them: a dry, breezy one under broken cloud, then a thunderstorm.
@@ -96,3 +106,30 @@ func test_the_hours_between_blend() -> void:
 	assert_almost_eq(late.mid_cover, 0.5, 1e-6, "the next hour's comes in over its last quarter")
 	assert_almost_eq(f.conditions_at(1794920400.0).mid_cover, 1.0, 1e-6, "all there on the hour")
 	assert_almost_eq(f.conditions_at(1794920400.0).rain, 1.0, 1e-6, "on the hour, that hour")
+
+
+func test_a_move_forgets_the_last_places_hours() -> void:
+	var w: Weather = _keep(Weather.new())
+	var sky := SkyScript.new()
+	sky.latitude = 10.0
+	sky.longitude = 20.0
+	sky.placed = true
+	sky.unix_time = 1794918600.0
+	w.sky = sky
+	var f: AskingForecast = _keep(AskingForecast.new())
+	f.weather = w
+	f.enabled = true
+	f._http = HTTPRequest.new()
+	f.add_child(f._http)
+	var parsed := Forecast.parse(_hourly())
+	f.times = parsed[0]
+	f.hours.assign(parsed[1])
+	f._place = Vector2(10.0, 20.0)
+	f._process(0.0)
+	assert_eq(f.asked, [], "the hours here stand")
+	assert_ne(w.conditions, null, "and are handed on")
+	sky.latitude = 40.0
+	sky.longitude = -100.0
+	f._process(0.0)
+	assert_eq(f.conditions_at(sky.unix_time), null, "moved, they were another place's")
+	assert_eq(f.asked, [Vector2(40.0, -100.0)], "so the new place is asked for")
