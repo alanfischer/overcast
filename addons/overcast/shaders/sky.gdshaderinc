@@ -536,11 +536,6 @@ vec4 overcast_higher_cloud(vec3 eye_dir, vec3 cam, vec3 sun, vec3 col, vec3 ambi
 	return vec4(out_col, out_cover);
 }
 
-float overcast_smin(float a, float b, float k) {
-	float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-	return mix(b, a, h) - k * h * (1.0 - h);
-}
-
 // What lights the sky along a view direction, and the colours it is lit in: overcast_air works
 // them out once for the sky and the thunderheads' atlas alike.
 struct OvercastLight {
@@ -639,7 +634,7 @@ vec4 overcast_towers(vec3 eye_dir, vec3 col) {
 	if (cloud_towering <= 0.0 || storm >= 1.0 || eye_dir.y > 0.7 || eye_dir.y < -0.035) {
 		return vec4(col, 0.0);
 	}
-	vec2 carried = -overcast_cloud_drift * (towering_base * 0.001) / overcast_scale;
+	vec2 carried = -cloud_wind() * (towering_base * 0.001) / overcast_scale;
 	float az = atan(eye_dir.x, -eye_dir.z);
 	float el = asin(clamp(eye_dir.y, -1.0, 1.0));
 	vec2 cell_px = vec2(textureSize(tower_atlas, 0)) / vec2(float(TOWER_COLUMNS), float(TOWER_ROWS));

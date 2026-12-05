@@ -19,6 +19,7 @@ const MAX_BODIES := 16
 const _SkyShader = preload("res://addons/overcast/shaders/sky.gdshader")
 const _LutShader = preload("res://addons/overcast/shaders/atmosphere_lut.gdshader")
 const _Towers = preload("res://addons/overcast/overcast_towers.gd")
+const _Pass = preload("res://addons/overcast/overcast_pass.gd")
 ## The air's light, drawn into a texture this size whenever the sun or the air changes: the step
 ## below the sun in the top half, the step above in the bottom.
 const _LUT_SIZE := Vector2i(256, 256)
@@ -385,7 +386,7 @@ static func _star_catalogue() -> Texture2D:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		_Clouds._release(_id)
-		_free_lut(_lut)  # static: a RefCounted's own methods are out of reach by now
+		_Pass.release(_lut)  # static: a RefCounted's own methods are out of reach by now
 		if _towers:
 			_towers.free_atlases()
 
@@ -789,32 +790,14 @@ static func _sun_at_height(sun: Vector3, height: float) -> Vector3:
 func _draw_lut(sun_height: Vector2, haze: float, gain: Vector2, dark: Vector2) -> void:
 	var rs := RenderingServer
 	if _lut.is_empty():
-		var viewport := rs.viewport_create()
-		rs.viewport_set_size(viewport, _LUT_SIZE.x, _LUT_SIZE.y)
-		rs.viewport_set_disable_3d(viewport, true)
-		rs.viewport_set_active(viewport, true)
-		var canvas := rs.canvas_create()
-		rs.viewport_attach_canvas(viewport, canvas)
-		var item := rs.canvas_item_create()
-		rs.canvas_item_set_parent(item, canvas)
-		rs.canvas_item_add_rect(item, Rect2(Vector2.ZERO, _LUT_SIZE), Color.WHITE)
-		var material := rs.material_create()
-		rs.material_set_shader(material, _LutShader.get_rid())
-		rs.canvas_item_set_material(item, material)
-		_lut = {"viewport": viewport, "canvas": canvas, "item": item, "material": material}
-		rs.material_set_param(get_rid(), &"atmosphere_lut", rs.viewport_get_texture(viewport))
+		_lut = _Pass.make(_LUT_SIZE, _LutShader)
+		rs.material_set_param(get_rid(), &"atmosphere_lut", rs.viewport_get_texture(_lut["viewport"]))
 	var material: RID = _lut["material"]
 	rs.material_set_param(material, &"sun_height", sun_height)
 	rs.material_set_param(material, &"haze", haze)
 	rs.material_set_param(material, &"gain", gain)
 	rs.material_set_param(material, &"dark", dark)
 	rs.viewport_set_update_mode(_lut["viewport"], RenderingServer.VIEWPORT_UPDATE_ONCE)
-
-
-static func _free_lut(lut: Dictionary) -> void:
-	for key in ["item", "material", "canvas", "viewport"]:
-		if lut.has(key):
-			RenderingServer.free_rid(lut[key])
 
 
 ## The air's light the whole sky shares, by the shader parameter it goes to, for a sun at `sun`
@@ -1002,6 +985,12 @@ func _sync_towers() -> void:
 			_towers = null
 
 
+## Whether all the sky draws ahead of time is drawn for how it is now: the thunderheads' atlas
+## takes a second or so after they or their light change. For tools shooting it.
+func settled() -> bool:
+	return _towers == null or _towers.whole()
+
+
 func _tick_towers() -> void:
 	_towers.tick()
 
@@ -1066,12 +1055,17 @@ func _sync_cover_map() -> void:
 
 ## Noise units per second the wind carries the pattern; it moves against the noise coordinates.
 func _drift() -> Vector2:
-	var w := _told_wind if _told_wind.is_finite() else wind_aloft
+	var w := _wind()
 	return -Vector2(w.x, w.z) * cloud_scale / cloud_height * cloud_speedup
 
 
+## The wind aloft the clouds ride: the weather's, or wind_aloft with none.
+func _wind() -> Vector3:
+	return _told_wind if _told_wind.is_finite() else wind_aloft
+
+
 func _sync_drift() -> void:
-	var w := _told_wind if _told_wind.is_finite() else wind_aloft
+	var w := _wind()
 	RenderingServer.material_set_param(get_rid(), &"towering_wind", Vector2(w.x, w.z))
 	if _started and drawing:
 		_Clouds._set_drift(_id, _drift())

@@ -41,6 +41,8 @@ const float TOWER_BILLOW_DETAIL = 0.6;
 // How far, in radii, the lobes stand out of a tower's shape, and how deep its surface is, km.
 const float TOWER_LOBES = 0.5;
 const float TOWER_SKIN = 0.1;
+// The anvil's root's lobes against the tower's.
+const float TOWER_HEAP = 0.8;
 // The sun's share against the sky's, so a sunlit face lands just under white.
 const float TOWER_SUN = 0.75;
 const int TOWER_STEPS = 128;
@@ -49,6 +51,9 @@ const int TOWER_LIGHT_STEPS = 6;
 struct Tower {
 	vec2 at;       // km from the viewer, world xz
 	vec2 down;     // unit, world xz: downwind
+	vec2 across;   // unit, world xz: down rotated a quarter turn
+	float half_w;  // the storm's box (tower_box): half as wide, km
+	float back;    // how far it runs upwind of the storm, km
 	vec2 flank;    // unit, in the storm's frame: where the line of newer towers runs
 	float base;    // km up
 	float top;     // the main tower's top: the anvil's roof once it has one
@@ -91,6 +96,10 @@ Tower tower_slot(int i, vec2 carried) {
 	s.reach = s.anvil * mix(25.0, 55.0, h4) + s.radius;
 	float wind = length(towering_wind);
 	s.down = wind > 1e-3 ? towering_wind / wind : vec2(1.0, 0.0);
+	s.across = vec2(-s.down.y, s.down.x);
+	// The flanking line reaches about four radii out, the anvil a third of its reach to each side.
+	s.back = s.radius * 4.5;
+	s.half_w = max(s.back, s.radius * 1.3 + s.anvil * s.reach * 0.33);
 	// New towers build on the side the warm air comes in from: back from the wind, off to a side.
 	float fa = PI * mix(0.55, 0.85, h5) * (h3 > 0.5 ? 1.0 : -1.0);
 	s.flank = vec2(cos(fa), sin(fa));
@@ -98,6 +107,16 @@ Tower tower_slot(int i, vec2 carried) {
 	s.lean = 0.05 + 0.08 * h3;
 	s.rain = smoothstep(0.35, 0.8, grow);
 	return s;
+}
+
+float overcast_smin(float a, float b, float k) {
+	float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+	return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// The lobes heaped on the anvil's root (tower_density) stand out of it by at most this, km.
+float tower_heap_relief(Tower s) {
+	return s.radius * TOWER_LOBES * TOWER_HEAP * 0.3 * 1.25;
 }
 
 // A convective tower: flat base, a body widening a little with height, a dome on top, at `at` in
@@ -137,9 +156,10 @@ float tower_core(vec3 q, Tower s) {
 		}
 		float r = s.radius * 0.62 * pow(0.78, fk) * mix(0.85, 1.15, overcast_hash12(vec2(s.seed, fk + 3.0)));
 		vec2 at = s.flank * s.radius * (1.25 + 1.05 * fk);
-		float top = s.base + (s.top - s.base) * 0.62 * pow(0.68, fk) * mix(0.85, 1.15, overcast_hash12(vec2(s.seed, fk + 7.0)));
-		float f = tower_column(q, at, s.base, max(top, s.base + r * 1.2), r, s.lean);
-		f = tower_turrets(q, f, at, s.base, max(top, s.base + r * 1.2), r, s.lean, s.seed + fk * 7.0 + 30.0, 2);
+		float top = max(s.base + (s.top - s.base) * 0.62 * pow(0.68, fk) * mix(0.85, 1.15, overcast_hash12(vec2(s.seed, fk + 7.0))),
+			s.base + r * 1.2);
+		float f = tower_column(q, at, s.base, top, r, s.lean);
+		f = tower_turrets(q, f, at, s.base, top, r, s.lean, s.seed + fk * 7.0 + 30.0, 2);
 		sdf = overcast_smin(sdf, f, r * 0.4);
 	}
 	return sdf;
@@ -159,13 +179,14 @@ float tower_anvil(vec3 q, Tower s, out float along) {
 	float thick = (q.x > 0.0 ? mix(2.4, 0.5, sqrt(along)) : 2.0 * (1.0 + q.x / (s.radius * 2.0))) * s.anvil;
 	float floor_y = s.top - thick;
 	float dx = max(q.x - s.reach, -(q.x + s.radius * 2.0));
+	float taper = sqrt(max(1.0 - pow(along, 6.0), 0.0));
 	float spread = q.x > 0.0
-		? (s.radius * 1.2 + s.reach * 0.3 * along) * sqrt(max(1.0 - pow(along, 6.0), 0.0))
+		? (s.radius * 1.2 + s.reach * 0.3 * along) * taper
 		: s.radius * 1.2 * sqrt(max(1.0 - pow(q.x / (s.radius * 2.0), 2.0), 0.0));
 	// Well clear of it, what the noise below could add, or tower_density's lobes take off, does
 	// not matter: no lookups.
 	float bound = max(max(abs(q.z) - spread * 1.6, dx), max(q.y - roof, floor_y - 0.45 - q.y));
-	if (bound > 0.5 + s.radius * TOWER_LOBES * 0.3) {
+	if (bound > 0.5 + tower_heap_relief(s)) {
 		return bound;
 	}
 	// Mammatus: the noise's worley cells are about 2 km across at this scale.
@@ -177,7 +198,7 @@ float tower_anvil(vec3 q, Tower s, out float along) {
 	float wander = textureLod(overcast_noise, q.xz / 120.0 + s.seed * 0.37, 0.0).r;
 	float streamers = textureLod(overcast_noise, vec2(q.x / 250.0, q.z / 25.0) + s.seed * 0.13, 0.0).r;
 	float half_w = q.x > 0.0
-		? (s.radius * 1.2 + s.reach * 0.3 * along * mix(0.7, 1.3, wander)) * sqrt(max(1.0 - pow(along, 6.0), 0.0))
+		? (s.radius * 1.2 + s.reach * 0.3 * along * mix(0.7, 1.3, wander)) * taper
 		: spread;
 	float dz = abs(q.z) - half_w * mix(0.8, 1.2, streamers);
 	float dy = max(q.y - roof, floor_y - q.y);
@@ -207,11 +228,18 @@ vec2 tower_density(vec3 q, Tower s, float detail, out float anvil) {
 	float core = 0.0;
 	float shape = tower_core(q, s);
 	float lobes = s.radius * TOWER_LOBES;
+	float along;
+	float slab = tower_anvil(q, s, along);
+	// By the storm the anvil is still heaped cloud, lobed and sharp-edged like the tower; it
+	// smooths out into ice downwind.
+	float heaped = 1.0 - smoothstep(0.05, 0.35, along);
+	float heap = s.radius * TOWER_LOBES * TOWER_HEAP * heaped;
+	bool heaping = heap > 0.01 && slab < heap;
+	vec4 cells = shape < lobes || heaping ? texture(overcast_volume, nq / (s.radius * TOWER_BILLOW)) : vec4(0.0);
 	if (shape < lobes) {
 		// Cauliflower: each worley cell a bubble of rising air, domed (the distance squared)
 		// with a crease where it meets the next; big ones, smaller ones on them, and the finest
 		// only for the eye. The light sees the big ones alone, so the shading stays smooth.
-		vec4 cells = texture(overcast_volume, nq / (s.radius * TOWER_BILLOW));
 		shape += (cells.b * cells.b - 0.3) * lobes;
 		if (detail > 0.0) {
 			shape += (cells.a * cells.a - 0.3) * lobes * 0.22 * detail;
@@ -223,14 +251,7 @@ vec2 tower_density(vec3 q, Tower s, float detail, out float anvil) {
 		core = clamp(-shape / TOWER_SKIN, 0.0, 1.0);
 	}
 	float ice = 0.0;
-	float along;
-	float slab = tower_anvil(q, s, along);
-	// By the storm the anvil is still heaped cloud, lobed and sharp-edged like the tower; it
-	// smooths out into ice downwind.
-	float heaped = 1.0 - smoothstep(0.05, 0.35, along);
-	float heap = s.radius * TOWER_LOBES * 0.8 * heaped;
-	if (heap > 0.01 && slab < heap) {
-		vec4 cells = texture(overcast_volume, nq / (s.radius * TOWER_BILLOW));
+	if (heaping) {
 		slab += (cells.b * cells.b - 0.3) * heap + (cells.a * cells.a - 0.3) * heap * 0.25 * detail;
 	}
 	// Thin toward its edges, so they are seen through.
@@ -274,14 +295,12 @@ float tower_kept(vec2 p, Tower s) {
 // The patch of sky the storm can fill, as (bearing of its centre, half its width in bearing,
 // lowest and highest elevation), radians: its box, less what tower_kept leaves out.
 vec4 tower_window(Tower s) {
-	vec2 across = vec2(-s.down.y, s.down.x);
 	float centre = atan(s.at.x, -s.at.y);
-	float half_w = max(s.radius * 4.5, s.radius * 1.3 + s.anvil * s.reach * 0.33);
 	float spread = 0.0;
 	float nearest = length(s.at);
 	for (int k = 0; k < 4; k++) {
-		vec2 corner = s.at + s.down * (k < 2 ? -s.radius * 4.5 : s.reach + 1.0)
-			+ across * (k % 2 == 0 ? -half_w : half_w);
+		vec2 corner = s.at + s.down * (k < 2 ? -s.back : s.reach + 1.0)
+			+ s.across * (k % 2 == 0 ? -s.half_w : s.half_w);
 		spread = max(spread, abs(mod(atan(corner.x, -corner.y) - centre + PI, TAU) - PI));
 		nearest = min(nearest, length(corner));
 	}
@@ -317,46 +336,33 @@ vec3 tower_air_light(vec2 at, float alt, vec3 noon) {
 	return mix(l, vec3(luma), 0.2) / sqrt(max(luma, 1e-6));
 }
 
+// The air's optical depth from the viewer out of the top of it along `dir`, by colour.
+vec3 tower_air_depth_out(vec3 dir) {
+	return atmo_depth(ATMO_VIEWER, dir.y, atmosphere_haze);
+}
+
 // The air's optical depth from the viewer t km along `dir`, by colour.
 vec3 tower_air_depth(vec3 dir, float t) {
 	vec3 o = tower_planet(dir, 0.0);
 	vec3 p = tower_planet(dir, t);
-	float mu_o = dot(normalize(o), dir);
-	float mu_p = dot(normalize(p), dir);
-	float ho = length(o) - ATMO_GROUND;
-	float hp = max(length(p) - ATMO_GROUND, 0.0);
-	float ray = ATMO_RAYLEIGH_H * (atmo_chapman(ATMO_GROUND / ATMO_RAYLEIGH_H, ho / ATMO_RAYLEIGH_H, mu_o)
-		- atmo_chapman(ATMO_GROUND / ATMO_RAYLEIGH_H, hp / ATMO_RAYLEIGH_H, mu_p));
-	float mie = ATMO_MIE_H * (atmo_chapman(ATMO_GROUND / ATMO_MIE_H, ho / ATMO_MIE_H, mu_o)
-		- atmo_chapman(ATMO_GROUND / ATMO_MIE_H, hp / ATMO_MIE_H, mu_p));
-	return ATMO_RAYLEIGH * max(ray, 0.0) + vec3(ATMO_MIE * 1.11 * atmosphere_haze * max(mie, 0.0));
-}
-
-// The air's optical depth from the viewer out of the top of it along `dir`, by colour.
-vec3 tower_air_depth_out(vec3 dir) {
-	vec3 o = tower_planet(dir, 0.0);
-	float mu = dot(normalize(o), dir);
-	float h = length(o) - ATMO_GROUND;
-	return ATMO_RAYLEIGH * ATMO_RAYLEIGH_H * atmo_chapman(ATMO_GROUND / ATMO_RAYLEIGH_H, h / ATMO_RAYLEIGH_H, mu)
-		+ vec3(ATMO_MIE * 1.11 * atmosphere_haze * ATMO_MIE_H * atmo_chapman(ATMO_GROUND / ATMO_MIE_H, h / ATMO_MIE_H, mu));
+	// All the air out along the ray from the viewer, less what lies beyond p.
+	vec3 beyond = atmo_depth(max(length(p) - ATMO_GROUND, 0.0), dot(normalize(p), dir), atmosphere_haze);
+	return max(tower_air_depth_out(dir) - beyond, vec3(0.0));
 }
 
 // Where along `dir` the ray is inside the storm's box, km, as (near, far); near > far for a miss.
 vec2 tower_box(vec3 dir, Tower s, float top) {
-	vec2 across = vec2(-s.down.y, s.down.x);
 	vec2 o = -s.at;
-	vec3 ro = vec3(dot(o, s.down), 0.0, dot(o, across));
-	vec3 rd = vec3(dot(dir.xz, s.down), dir.y, dot(dir.xz, across));
-	// The flanking line reaches about four radii out, the anvil a third of its reach to each side.
-	float half_w = max(s.radius * 4.5, s.radius * 1.3 + s.anvil * s.reach * 0.33);
+	vec3 ro = vec3(dot(o, s.down), 0.0, dot(o, s.across));
+	vec3 rd = vec3(dot(dir.xz, s.down), dir.y, dot(dir.xz, s.across));
 	// The ground falls away under the storm: d^2/2R lower at its near and far sides.
 	float d = length(s.at);
-	float near_d = max(d - s.reach - s.radius * 4.5, 0.0);
-	float far_d = d + s.reach + s.radius * 4.5;
+	float near_d = max(d - s.reach - s.back, 0.0);
+	float far_d = d + s.reach + s.back;
 	float drop_lo = near_d * near_d / (2.0 * ATMO_GROUND * 0.001);
 	float drop_hi = far_d * far_d / (2.0 * ATMO_GROUND * 0.001);
-	vec3 lo = vec3(-s.radius * 4.5, -drop_hi - ATMO_VIEWER * 0.001, -half_w);
-	vec3 hi = vec3(s.reach + 1.0, top + 1.5 - drop_lo, half_w);
+	vec3 lo = vec3(-s.back, -drop_hi - ATMO_VIEWER * 0.001, -s.half_w);
+	vec3 hi = vec3(s.reach + 1.0, top + 1.5 - drop_lo, s.half_w);
 	vec3 inv = 1.0 / max(abs(rd), vec3(1e-6)) * sign(rd + vec3(1e-9));
 	vec3 t0 = (lo - ro) * inv;
 	vec3 t1 = (hi - ro) * inv;
@@ -369,8 +375,7 @@ vec2 tower_box(vec3 dir, Tower s, float top) {
 // how much it hides; `depth` comes back as how far off that light mostly is.
 vec4 tower_march(vec3 dir, vec2 span, Tower s, vec3 sun, vec3 cloud_col, vec3 sun_col, vec3 skylit,
 		float px, float jitter, out float depth) {
-	vec2 across = vec2(-s.down.y, s.down.x);
-	vec3 sun_q = vec3(dot(sun.xz, s.down), sun.y, dot(sun.xz, across));
+	vec3 sun_q = vec3(dot(sun.xz, s.down), sun.y, dot(sun.xz, s.across));
 	float c = dot(dir, sun);
 	vec3 noon = atmo_sunlight(vec3(0.0, ATMO_GROUND + ATMO_VIEWER, 0.0), vec3(0.0, 1.0, 0.0), atmosphere_haze);
 	// The sun's light at the base, halfway and the top, here: interpolated by height.
@@ -398,7 +403,7 @@ vec4 tower_march(vec3 dir, vec2 span, Tower s, vec3 sun, vec3 cloud_col, vec3 su
 		}
 		vec3 flat_p = dir * t;
 		vec2 rel = flat_p.xz - s.at;
-		vec3 q = vec3(dot(rel, s.down), alt, dot(rel, across));
+		vec3 q = vec3(dot(rel, s.down), alt, dot(rel, s.across));
 		// Far outside: skip toward the shape, as far as it is sure to be clear.
 		float fine = clamp(px * t * 0.75, 0.025, 0.2);
 		float clear = tower_clear(q, s);

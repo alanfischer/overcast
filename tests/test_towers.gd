@@ -16,8 +16,10 @@ func test_an_atlas_only_while_a_drawing_sky_has_towers() -> void:
 	assert_eq(sky._towers, null, "freed when the sky stops drawing")
 	sky.drawing = true
 	assert_ne(sky._towers, null, "and made again when it starts")
+	assert_false(sky.settled(), "not settled till the atlas is drawn")
 	sky.cloud_towering = 0.0
 	assert_eq(sky._towers, null, "freed when they clear")
+	assert_true(sky.settled(), "nothing left to draw")
 	sky.drawing = false
 
 

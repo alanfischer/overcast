@@ -51,8 +51,7 @@ static func set_volumetric(enabled: bool) -> void:
 
 ## OvercastSky's: thunderheads are marched through the volume noise, so build it now.
 static func _want_volume() -> void:
-	if not _volume:
-		_set_global("overcast_volume", _volume_texture())
+	_set_global("overcast_volume", _volume_texture())
 
 
 ## OvercastSky's: the sky with instance id `owner` takes the layer. `sun_dir` toward the sun,
