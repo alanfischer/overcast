@@ -164,6 +164,7 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 	set(v):
 		world_scale = v
 		_sync_layer()
+		_sync_heights()
 ## Noise units per cloud height: bigger is smaller clouds.
 @export_range(0.25, 8.0, 0.01) var cloud_scale := 2.2:
 	set(v):
@@ -964,6 +965,7 @@ func _sync_heights() -> void:
 	RenderingServer.material_set_param(get_rid(), &"mid_cloud_rise", mid_cloud_height / cloud_height)
 	RenderingServer.material_set_param(get_rid(), &"cirrus_rise", cirrus_height / cloud_height)
 	RenderingServer.material_set_param(get_rid(), &"towering_base", cloud_height)
+	RenderingServer.material_set_param(get_rid(), &"towering_km", 0.001 / world_scale)
 	_sync_air()
 
 

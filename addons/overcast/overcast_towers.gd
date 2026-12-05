@@ -11,7 +11,8 @@ const _Pass = preload("res://addons/overcast/overcast_pass.gd")
 const _AtlasShader = preload("res://addons/overcast/shaders/towers_atlas.gdshader")
 const SIZE := Vector2i(1024, 1024)
 const STRIPS := 64
-## km the storms may drift before they are drawn again; till then the sky slides the old ones.
+## km the storms may move, with the wind or the viewer, before they are drawn again; till then the
+## sky slides and scales the old ones.
 const REDRAW_DRIFT := 2.0
 ## How far one of the sky's parameters may move before they are drawn again: about a quarter
 ## degree of sun.
@@ -83,14 +84,19 @@ func _stale() -> bool:
 	return _carried().distance_to(front["carried"]) >= REDRAW_DRIFT or _changed(_read_inputs(), front["inputs"])
 
 
-## How far the wind has carried the storms, km, as towers.gdshaderinc works it out.
+## How far the storms stand moved, km, for the current camera: tower_carried in
+## towers.gdshaderinc.
 func _carried() -> Vector2:
 	var drift = _Globals.value("overcast_cloud_drift")
 	var scale = _Globals.value("overcast_scale")
 	var base = RenderingServer.material_get_param(_sky, &"towering_base")
-	if not drift is Vector2 or not scale is float or scale <= 0.0 or not base is float:
+	var km = RenderingServer.material_get_param(_sky, &"towering_km")
+	if not drift is Vector2 or not scale is float or scale <= 0.0 or not base is float or not km is float:
 		return Vector2.ZERO
-	return -drift * (base * 0.001) / scale
+	var tree := Engine.get_main_loop() as SceneTree
+	var camera := tree.root.get_camera_3d() if tree else null
+	var cam := camera.global_position if camera else Vector3.ZERO
+	return -drift * (base * 0.001) / scale - Vector2(cam.x, cam.z) * km
 
 
 func _read_inputs() -> Array:

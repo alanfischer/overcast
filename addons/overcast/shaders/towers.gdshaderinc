@@ -11,8 +11,12 @@
 uniform float towering_base = 1500.0;
 // The wind, m/s, world xz: the storms ride it and their anvils stream down it.
 uniform vec2 towering_wind = vec2(-10.0, -3.5);
-// The storms marched into an atlas, a cell per slot (OvercastTowers), and how far the wind had
-// carried them, km, when it was drawn. Colour is stored over TOWER_ATLAS_SCALE.
+// Real km per world unit (OvercastSky.world_scale): how far the viewer has come from the scene's
+// origin, toward the storms or away.
+uniform float towering_km = 0.015;
+// The storms marched into an atlas, a cell per slot (OvercastTowers), and where they stood from
+// the viewer when it was drawn: how far the wind had carried them less how far the viewer had
+// come, km (tower_carried). Colour is stored over TOWER_ATLAS_SCALE.
 uniform sampler2D tower_atlas : filter_linear, repeat_disable, hint_default_transparent;
 uniform vec2 towering_carried = vec2(0.0);
 const int TOWER_COLUMNS = 2;
@@ -67,7 +71,14 @@ struct Tower {
 	float seen;    // faded out near and far
 };
 
-// The storm in slot i, carried `carried` km by the wind.
+// How far the storms stand moved from where they started, km, world xz, for a viewer at `cam`
+// (world units): carried by the wind (cloud_wind, noise units), less however far the viewer has
+// come. OvercastTowers._carried works out the same.
+vec2 tower_carried(vec2 wind, vec3 cam) {
+	return -wind * (towering_base * 0.001) / overcast_scale - cam.xz * towering_km;
+}
+
+// The storm in slot i, carried `carried` km (tower_carried).
 Tower tower_slot(int i, vec2 carried) {
 	Tower s;
 	float fi = float(i);

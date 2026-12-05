@@ -33,3 +33,11 @@ func test_small_changes_do_not_redraw() -> void:
 	assert_true(Towers._changed(base, [base[0], base[1], Color(1, 0.8, 0.8), base[3]]), "a colour changed")
 	assert_true(Towers._changed(base, [base[0], base[1], base[2]]), "one went missing")
 	assert_true(Towers._changed([null], [0.0]), "one was set")
+
+
+func test_the_viewer_travels_at_world_scale() -> void:
+	var sky := SkyScript.new()
+	assert_almost_eq(sky.get("shader_parameter/towering_km"), 0.001 / sky.world_scale, 1e-9,
+		"a world unit is 1/world_scale real metres")
+	sky.world_scale = 1.0
+	assert_almost_eq(sky.get("shader_parameter/towering_km"), 0.001, 1e-9, "a world at real size")

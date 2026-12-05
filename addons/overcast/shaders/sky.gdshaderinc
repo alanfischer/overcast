@@ -628,13 +628,14 @@ vec3 overcast_air(vec3 eye_dir, out OvercastLight L) {
 
 // Thunderheads far off (cloud_towering, towers.gdshaderinc), marched into tower_atlas by
 // OvercastTowers, a cell per storm: looked up here over `col`, the farthest first. The atlas was
-// drawn with the storms carried towering_carried km; they have drifted on since, so each is
-// looked up shifted by its own drift. Colour, and how much they cover.
-vec4 overcast_towers(vec3 eye_dir, vec3 col) {
+// drawn with the storms where towering_carried put them; the wind and the viewer at `cam` have
+// moved them since, so each is looked up slid round and grown or shrunk by how much nearer it has
+// come. Colour, and how much they cover.
+vec4 overcast_towers(vec3 eye_dir, vec3 cam, vec3 col) {
 	if (cloud_towering <= 0.0 || storm >= 1.0 || eye_dir.y > 0.7 || eye_dir.y < -0.035) {
 		return vec4(col, 0.0);
 	}
-	vec2 carried = -cloud_wind() * (towering_base * 0.001) / overcast_scale;
+	vec2 carried = tower_carried(cloud_wind(), cam);
 	float az = atan(eye_dir.x, -eye_dir.z);
 	float el = asin(clamp(eye_dir.y, -1.0, 1.0));
 	vec2 cell_px = vec2(textureSize(tower_atlas, 0)) / vec2(float(TOWER_COLUMNS), float(TOWER_ROWS));
@@ -649,10 +650,12 @@ vec4 overcast_towers(vec3 eye_dir, vec3 col) {
 		}
 		vec4 w = tower_window(drawn);
 		Tower now = tower_slot(i, carried);
-		// Shifted by how far its centre has moved across the sky since it was drawn.
+		// Slid by how far its centre has moved across the sky since it was drawn, and grown by
+		// how much nearer it is: what it spans goes as one over how far off it is.
 		float moved = mod(atan(now.at.x, -now.at.y) - w.x + PI, TAU) - PI;
-		float u = (mod(az - moved - w.x + PI, TAU) - PI) / w.y * 0.5 + 0.5;
-		float v = (w.w - el) / (w.w - w.z);
+		float nearer = length(now.at) / max(length(drawn.at), 1e-3);
+		float u = (mod(az - moved - w.x + PI, TAU) - PI) * nearer / w.y * 0.5 + 0.5;
+		float v = (w.w - el * nearer) / (w.w - w.z);
 		if (u <= 0.0 || u >= 1.0 || v <= 0.0 || v >= 1.0) {
 			continue;
 		}
@@ -723,7 +726,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			sun_hidden = higher.a;
 		}
 		// Their feet run a little under the horizon, where a level's own ground edge often is.
-		vec4 towers = overcast_towers(eye_dir, col);
+		vec4 towers = overcast_towers(eye_dir, cam, col);
 		col = towers.rgb;
 		sun_hidden = max(sun_hidden, towers.a);
 	}
