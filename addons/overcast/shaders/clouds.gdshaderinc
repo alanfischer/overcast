@@ -50,6 +50,12 @@ vec2 cloud_tex2(vec2 p) {
 	return texture(overcast_noise, p / CLOUD_TILE).rg;
 }
 
+// As cloud_tex2 at the noise's full detail: for a ray march, where neighbouring pixels' samples
+// lie apart and the mip level they would pick is noise.
+vec2 cloud_tex2_sharp(vec2 p) {
+	return textureLod(overcast_noise, p / CLOUD_TILE, 0.0).rg;
+}
+
 float cloud_tex(vec2 p) {
 	return cloud_tex2(p).r;
 }
@@ -67,14 +73,21 @@ float cloud_stratus() {
 // The layer spread out (overcast_sheet) from density `n` at noise point cp: toward
 // stratocumulus, rolls of cells packed side by side across the wind with thin gaps between;
 // toward stratus, broad smooth patches that close into one even sheet.
-float cloud_spread(vec2 cp, float n) {
+// `sharp` as cloud_tex2_sharp.
+float cloud_spread_at(vec2 cp, float n, bool sharp) {
 	if (overcast_sheet <= 0.0) {
 		return n;
 	}
-	vec2 t = cloud_tex2(vec2(cp.x * 0.5, cp.y * 0.9) + vec2(4.2, 1.1));
+	vec2 tp = vec2(cp.x * 0.5, cp.y * 0.9) + vec2(4.2, 1.1);
+	vec2 ep = cp * 0.12 + vec2(1.3, 5.9);
+	vec2 t = sharp ? cloud_tex2_sharp(tp) : cloud_tex2(tp);
 	float cells = 0.85 - t.g * 0.75 + (n - 0.5) * 0.3;
-	float even = 0.62 + (cloud_tex(cp * 0.12 + vec2(1.3, 5.9)) - 0.5) * 0.7 + (n - 0.5) * 0.06;
+	float even = 0.62 + ((sharp ? cloud_tex2_sharp(ep).r : cloud_tex(ep)) - 0.5) * 0.7 + (n - 0.5) * 0.06;
 	return mix(mix(n, cells, min(overcast_sheet * 2.0, 1.0)), even, cloud_stratus());
+}
+
+float cloud_spread(vec2 cp, float n) {
+	return cloud_spread_at(cp, n, false);
 }
 
 // Perlin swelling into round billows: worley cells push the outline out into lobes, so a cloud's
@@ -229,7 +242,7 @@ float cloud_coverage(float n, float amount) {
 // The volumetric clouds' weather map: how much cloud stands over noise point cp, 0 to 1. Smooth
 // and broad, as the 3D noise carves the clouds themselves out of it.
 float cloud_weather(vec2 cp, float field) {
-	float n = cloud_spread(cp, cloud_tex(cp * 0.45) + field);
+	float n = cloud_spread_at(cp, cloud_tex2_sharp(cp * 0.45).r + field, true);
 	float edge = mix(0.75, 0.25, overcast_cover);
 	return smoothstep(edge - 0.15, edge + 0.25, n);
 }
