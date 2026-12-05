@@ -23,11 +23,13 @@ var _since := 0.0
 
 func _ready() -> void:
 	demo = Demo.instantiate()
+	demo.buildings = false
 	add_child(demo)
 	demo.get_node("UI").visible = false
 	demo.camera.position = STAND
 	sky = demo.sky
 	weather = demo.weather
+	OvercastClouds.set_volumetric(true)
 	if not OS.has_feature("web"):
 		return
 	_page = JavaScriptBridge.get_interface("window")

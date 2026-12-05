@@ -126,12 +126,14 @@ vec2 cloud_layer(vec3 origin, vec3 dir, float dist) {
 const float CLOUD_MAP_FIELD = 0.73;
 const float EARTH_KM = 6371.0;
 
-// Where on a cover map a shell `height` over the origin is met at world point w (xz, the wind's
-// carrying since the map was laid taken off), and how far inside the map that is (0 off it) in
-// .z. The shell curls down to the horizon a few heights out, where the real layer runs on for a
-// hundred km or more: a point is looked up where the real cloud seen at its elevation and bearing
-// would be.
-vec3 cloud_map_uv(vec2 w, float height) {
+// Where on a cover map a shell `height` over the origin is met at world point w (xz), the map
+// carried `carried` world units by the wind since it was laid, and how far inside the map that is
+// (0 off it) in .z. The shell curls down to the horizon a few heights out, where the real layer
+// runs on for a hundred km or more: a point is looked up where the real cloud seen at its
+// elevation and bearing would be. The carrying is added after, in real metres: added to w, it
+// ran the map off past the shell's horizon within a minute of wind and swept its edges across
+// the sky.
+vec3 cloud_map_uv(vec2 w, float height, vec2 carried) {
 	float rho = length(w);
 	float r = CLOUD_EARTH * CLOUD_HEIGHT;
 	float y = sqrt(max((r + height) * (r + height) - rho * rho, 0.0)) - r;
@@ -141,7 +143,7 @@ vec3 cloud_map_uv(vec2 w, float height) {
 	float h = height / overcast_cover_map_frame.w * 0.001;
 	float d = (2.0 * EARTH_KM * h + h * h)
 		/ (sqrt(EARTH_KM * EARTH_KM * s * s + 2.0 * EARTH_KM * h + h * h) + EARTH_KM * s);
-	vec2 real = rho > 1e-3 ? w / rho * d * 1000.0 : vec2(0.0);
+	vec2 real = (rho > 1e-3 ? w / rho * d * 1000.0 : vec2(0.0)) + carried / overcast_cover_map_frame.w;
 	vec2 east = overcast_cover_map_frame.xy;
 	vec2 north = vec2(east.y, -east.x);
 	vec2 uv = 0.5 + vec2(dot(real, east), -dot(real, north)) / overcast_cover_map_frame.z;
@@ -158,7 +160,9 @@ vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 	if (place.z <= 0.0) {
 		return vec2(0.0);
 	}
-	vec3 at = cloud_map_uv((q - place.xy) * (CLOUD_HEIGHT / overcast_scale), height);
+	float to_world = CLOUD_HEIGHT / overcast_scale;
+	vec2 wind = cloud_wind();
+	vec3 at = cloud_map_uv((q - wind) * to_world, height, (wind - place.xy) * to_world);
 	vec2 uv = clamp(at.xy, 0.0, 1.0);
 	vec4 m = textureLod(overcast_cover_map, vec2((uv.x + half) * 0.5, uv.y), 0.0);
 	float rise = log(max(m.g * COVER_TOP_KM, 0.05) / max(height / overcast_cover_map_frame.w * 0.001, 0.05));
