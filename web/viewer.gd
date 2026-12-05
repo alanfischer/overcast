@@ -1,7 +1,7 @@
 extends Node
 ## The sky over a real place, in a browser: the demo's field under the weather Open-Meteo and NASA
 ## have for it, driven by the page around it (web/shell.html). The page calls window.overcastSky's
-## place, time, look, live, volumetric and save; the sky answers through window.overcastStatus.
+## place, time, look, live and save; the sky answers through window.overcastStatus.
 
 const Demo = preload("res://demo/demo.tscn")
 const STAND := Vector3(0, 1.7, 8)
@@ -29,12 +29,12 @@ func _ready() -> void:
 	demo.camera.position = STAND
 	sky = demo.sky
 	weather = demo.weather
+	OvercastClouds.set_volumetric(true)
 	if not OS.has_feature("web"):
 		return
 	_page = JavaScriptBridge.get_interface("window")
 	var api: JavaScriptObject = JavaScriptBridge.create_object("Object")
-	for call in [["place", _place], ["time", _time], ["look", _look], ["live", _set_live],
-			["volumetric", _volumetric], ["save", _save]]:
+	for call in [["place", _place], ["time", _time], ["look", _look], ["live", _set_live], ["save", _save]]:
 		var cb := JavaScriptBridge.create_callback(call[1])
 		_callbacks.append(cb)
 		api[call[0]] = cb
@@ -77,11 +77,6 @@ func _set_live(args: Array) -> void:
 		weather.visibility = OvercastWeather.CLEAR_VISIBILITY
 		for key in [&"cloud_amount", &"mid_cloud_amount", &"cirrus_amount", &"cloud_towering"]:
 			sky.set(key, 0.0)
-
-
-## [on]: clouds ray-marched through 3D noise, or one shaded layer.
-func _volumetric(args: Array) -> void:
-	OvercastClouds.set_volumetric(bool(args[0]))
 
 
 func _save(_args: Array) -> void:

@@ -95,8 +95,6 @@ $GODOT_HEAD_INCLUDE
 			<h2>Weather</h2>
 			<label class="check"><input type="checkbox" id="live" checked>
 				<span>The real weather: Open-Meteo's forecast, and NASA's satellite where one sees (the Americas, the Pacific, East Asia)</span></label>
-			<label class="check" style="margin-top:8px"><input type="checkbox" id="vol">
-				<span>Volumetric clouds (heavier on a phone)</span></label>
 			<p id="wx" class="sub read" style="white-space:normal;margin-top:6px"></p>
 			<div id="notes"></div>
 
@@ -124,7 +122,6 @@ const saved = (() => { try { return JSON.parse(localStorage.getItem('overcast-sk
 const st = {
 	lat: null, lon: null, tz: null, unix: 0,
 	bearing: saved.bearing ?? 0, pitch: saved.pitch ?? 15, fov: saved.fov ?? 70, live: saved.live ?? true,
-	vol: saved.vol ?? !matchMedia('(pointer: coarse)').matches,
 	status: null,
 };
 let api = null;
@@ -132,7 +129,7 @@ let api = null;
 function remember() {
 	try {
 		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, bearing: st.bearing,
-			pitch: st.pitch, fov: st.fov, live: st.live, vol: st.vol }));
+			pitch: st.pitch, fov: st.fov, live: st.live }));
 	} catch {}
 	if (st.lat != null) history.replaceState(null, '', `#${st.lat.toFixed(4)},${st.lon.toFixed(4)},${Math.round(st.bearing)}`);
 }
@@ -178,11 +175,10 @@ const send = {
 	time: () => api && api.time(st.unix),
 	look: () => api && api.look(st.bearing, st.pitch, st.fov),
 	live: () => api && api.live(st.live),
-	vol: () => api && api.volumetric(st.vol),
 };
 window.overcastReady = (a) => {
 	api = a;
-	send.live(); send.vol(); send.time(); send.place(); send.look();
+	send.live(); send.time(); send.place(); send.look();
 };
 window.overcastStatus = (json) => {
 	const s = JSON.parse(json);
@@ -277,8 +273,6 @@ $('date').onchange = setMoment;
 $('hour').oninput = setMoment;
 $('live').checked = st.live;
 $('live').onchange = () => { st.live = $('live').checked; send.live(); remember(); };
-$('vol').checked = st.vol;
-$('vol').onchange = () => { st.vol = $('vol').checked; send.vol(); remember(); };
 $('save').onclick = () => api && api.save();
 
 // ---- readouts ----
