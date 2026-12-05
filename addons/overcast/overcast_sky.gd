@@ -19,6 +19,7 @@ const MAX_BODIES := 16
 const _SkyShader = preload("res://addons/overcast/shaders/sky.gdshader")
 const _LutShader = preload("res://addons/overcast/shaders/atmosphere_lut.gdshader")
 const _Towers = preload("res://addons/overcast/overcast_towers.gd")
+const _Dome = preload("res://addons/overcast/overcast_cloud_dome.gd")
 const _Pass = preload("res://addons/overcast/overcast_pass.gd")
 ## The air's light, drawn into a texture this size whenever the sun or the air changes: the step
 ## below the sun in the top half, the step above in the bottom.
@@ -82,6 +83,7 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 		_started = true
 		_sync_layer()
 		_sync_towers()
+		_sync_dome()
 ## Hours, 0 to 24: noon is the day as the shader parameters have it, the sun sets at 18 and rises
 ## at 6, and night is full from 20 to 4.
 @export_range(0.0, 24.0, 0.05, "suffix:h") var time_of_day := 12.0:
@@ -324,6 +326,8 @@ var _air_horizon := Color.BLACK
 var _lut := {}
 ## Draws the thunderheads into the atlas the sky looks them up in, while there are any.
 var _towers: _Towers
+## Draws the volumetric clouds into the panorama the sky looks them up in.
+var _dome: _Dome
 var _air_inputs := []
 ## air_at for the steps either side of the sun's height.
 var _air_steps := []
@@ -373,6 +377,7 @@ func _start() -> void:
 	_started = true
 	_sync_light()
 	_sync_towers()
+	_sync_dome()
 
 
 ## The Yale Bright Star Catalogue, as tools/bake_stars.gd lays it out: made once.
@@ -390,6 +395,8 @@ func _notification(what: int) -> void:
 		_Pass.release(_lut)  # static: a RefCounted's own methods are out of reach by now
 		if _towers:
 			_towers.free_atlases()
+		if _dome:
+			_dome.free_domes()
 
 
 ## Shader parameters and properties by name, at once. An unknown name is an error rather than a
@@ -987,10 +994,31 @@ func _sync_towers() -> void:
 			_towers = null
 
 
+## The volumetric clouds are drawn ahead of time while a drawing sky has them.
+func _sync_dome() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if _started and drawing:
+		if _dome == null:
+			_dome = _Dome.new(get_rid())
+		if tree and not tree.process_frame.is_connected(_tick_dome):
+			tree.process_frame.connect(_tick_dome)
+	else:
+		if tree and tree.process_frame.is_connected(_tick_dome):
+			tree.process_frame.disconnect(_tick_dome)
+		if _dome:
+			_dome.free_domes()
+			_dome = null
+
+
+func _tick_dome() -> void:
+	_dome.tick()
+
+
 ## Whether all the sky draws ahead of time is drawn for how it is now: the thunderheads' atlas
-## takes a second or so after they or their light change. For tools shooting it.
+## takes a second or so after they or their light change, the clouds' dome half a second. For
+## tools shooting it.
 func settled() -> bool:
-	return _towers == null or _towers.whole()
+	return (_towers == null or _towers.whole()) and (_dome == null or _dome.whole())
 
 
 func _tick_towers() -> void:

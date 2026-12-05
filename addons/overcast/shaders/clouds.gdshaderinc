@@ -120,9 +120,16 @@ float cloud_horizon(vec3 origin) {
 	return cloud_horizon_at(origin, CLOUD_HEIGHT);
 }
 
+// A shader drawing the clouds ahead of time (clouds_dome.gdshader) holds the wind where it drew.
+#ifdef OVERCAST_HELD_DRIFT
+vec2 cloud_wind() {
+	return OVERCAST_HELD_DRIFT;
+}
+#else
 vec2 cloud_wind() {
 	return overcast_cloud_drift;
 }
+#endif
 
 // As cloud_layer, for a shell `height` over the origin, scaled as the layer is by its own.
 vec2 cloud_layer_at(vec3 origin, vec3 dir, float dist, float height) {
@@ -254,9 +261,9 @@ global uniform sampler3D overcast_volume : filter_linear, repeat_enable;
 // metres one tile of overcast_volume spans
 #define VOLUME_TILE (360.0 * CLOUD_M)
 #define DETAIL_TILE (70.0 * CLOUD_M)
-const int LIGHT_STEPS = 4;
+const int LIGHT_STEPS = 5;
 // per metre at full density
-#define EXTINCTION (0.3 / CLOUD_M)
+#define EXTINCTION (0.8 / CLOUD_M)
 
 // How far up the slab p is, 0 at its base and 1 at its top, seen from `viewer`: on the curve
 // cloud_distance_to puts the shells on, a planet under the viewer. Measured flat, a distant cloud
@@ -286,7 +293,7 @@ float cloud_volume_bulk(vec3 p, vec3 viewer, vec3 wind, float fair, float weathe
 		return 0.0;
 	}
 	float s = texture(overcast_volume, (p + wind) / VOLUME_TILE).r;
-	return clamp((s - (1.0 - cov)) / max(cov, 1e-3), 0.0, 1.0) * cov;
+	return clamp((s - (1.0 - cov)) / max(cov, 1e-3), 0.0, 1.0);
 }
 
 // Cloud density at world point p as the eye meets it, 0 to 1: cloud_volume_bulk with its edges

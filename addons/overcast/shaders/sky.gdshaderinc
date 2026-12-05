@@ -110,6 +110,17 @@ uniform vec3 atmosphere_horizon = vec3(0.0);
 // atmosphere_lut.gdshader draws it, and how far the sun is from the lower toward the upper.
 uniform sampler2D atmosphere_lut : filter_linear, repeat_disable, hint_default_black;
 uniform float atmosphere_blend = 0.0;
+// The volumetric clouds marched ahead of time all round (OvercastCloudDome), from the camera at
+// cloud_dome_cam with the wind at cloud_dome_drift, while cloud_dome_on is 1; and the dome drawn
+// before it, faded out as cloud_dome_blend runs from 0 to 1 while the next is drawn.
+uniform sampler2D cloud_dome : filter_linear, repeat_enable, hint_default_transparent;
+uniform vec3 cloud_dome_cam = vec3(0.0);
+uniform vec2 cloud_dome_drift = vec2(0.0);
+uniform sampler2D cloud_dome_was : filter_linear, repeat_enable, hint_default_transparent;
+uniform vec3 cloud_dome_was_cam = vec3(0.0);
+uniform vec2 cloud_dome_was_drift = vec2(0.0);
+uniform float cloud_dome_blend = 1.0;
+uniform float cloud_dome_on = 0.0;
 
 #include "res://addons/overcast/shaders/flash.gdshaderinc"
 #include "res://addons/overcast/shaders/noise.gdshaderinc"
@@ -192,7 +203,7 @@ float cloud_diffuse(float od) {
 
 // The light's ways in cross the cloud at its true depth, a fair cumulus twenty to sixty optical
 // depths through. The eye's march keeps edges thinner, so its steps do not grain them.
-const float CLOUD_LIGHT_DEPTH = 3.0;
+const float CLOUD_LIGHT_DEPTH = 1.75;
 
 // The sun's share against the sky's, so a cloud face lit square on lands about at its lit colour.
 const float CLOUD_SUN = 1.6;
@@ -265,16 +276,18 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 			t += stride;
 			continue;
 		}
-		// The sun's way in, steps growing outward, through the cloud standing where each step is:
-		// a low sun's light comes in level, from beyond this cloud's column.
+		// The sun's way in, steps doubling outward to cross a whole cloud however the sun slants,
+		// through the cloud standing where each step is: a low sun's light comes in level, from
+		// beyond this cloud's column.
 		float od = 0.0;
 		float ls = 6.0 * CLOUD_M;
-		vec3 lp = p;
+		float lt = 0.0;
 		for (int j = 0; j < LIGHT_STEPS; j++) {
-			lp += sun * ls;
+			vec3 lp = p + sun * (lt + ls * 0.5);
 			float lw = cloud_weather(cp + (lp.xz - p0.xz) * (overcast_scale / CLOUD_HEIGHT), field);
 			od += cloud_volume_bulk(lp, cam, wind, fair, lw) * ls;
-			ls *= 1.8;
+			lt += ls;
+			ls *= 2.0;
 		}
 		// The sky's way in from above, and the ground's from below, to the slab's faces.
 		float hf = clamp(cloud_height_frac(p, cam), 0.0, 1.0);
@@ -682,6 +695,91 @@ vec3 overcast_air(vec3 eye_dir, out OvercastLight L) {
 
 #include "res://addons/overcast/shaders/towers.gdshaderinc"
 
+// The light the cloud `dist` along eye_dir takes from the sun, and the shade it is left in.
+void overcast_cloud_colours(vec3 eye_dir, vec3 cam, float dist, OvercastLight L, out vec3 lit_col,
+		out vec3 shadow_col) {
+	shadow_col = overcast_skylit(L.ambient) * 0.9;
+	// Sunrise and sunset light the clouds in their full colour, and do for a while after the
+	// sun is gone from the ground.
+	lit_col = overcast_cloud_lit(L.cloud_col, L.sun_col, atmosphere_cloud_light);
+	float far = smoothstep(1.5 * CLOUD_HEIGHT, cloud_horizon(cam), dist);
+	// A low sun's light reaches the cloud toward it first, still gold, and the cloud far the other
+	// way last, through more air: pink and dimmer.
+	float sunset = (1.0 - smoothstep(0.0, 0.3, atmosphere_sun.y)) * (1.0 - night_amount) * atmosphere;
+	float along = L.sun_bearing * far;
+	lit_col *= mix(vec3(1.0), along > 0.0 ? vec3(1.15, 1.05, 0.8) : vec3(0.85, 0.62, 0.74), abs(along) * sunset);
+	// What a low sun leaves in shade is its own light gone deep, rose rather than grey.
+	shadow_col = mix(shadow_col, max(shadow_col, lit_col * vec3(0.6, 0.42, 0.55)), 0.5 * sunset);
+}
+
+// The volumetric clouds along eye_dir from cam, marched: their light, and in alpha how much of
+// the sky they hide.
+vec4 overcast_volume_clouds(vec3 eye_dir, vec3 cam, vec2 frag, OvercastLight L, out float body) {
+	float dist = cloud_distance(cam, eye_dir);
+	vec2 cp = cloud_layer(cam, eye_dir, dist) + cloud_wind();
+	vec3 lit_col;
+	vec3 shadow_col;
+	overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col);
+	// The ground under the clouds, lit by the sun where they let it through and by the sky,
+	// lights their bases; ground_color stands for how much of that it gives back.
+	vec3 ground_lit = ground_color * (lit_col * max(L.sun.y, 0.0) * (1.0 - 0.7 * overcast_cover) + L.ambient);
+	return cloud_march(cam, eye_dir, dist, cp, L.sun, lit_col, L.ambient, ground_lit, frag, body);
+}
+
+// The dome is a panorama, a column per bearing and a row per elevation from CLOUD_DOME_BELOW
+// under the horizon to the zenith at the top, its rows crowded toward the horizon (by the
+// square root), where clouds are seen edge on. Its light is kept as the square root of
+// CLOUD_DOME_SCALE of it, so eight bits hold a night's cloud, and premultiplied, so it filters.
+const float CLOUD_DOME_BELOW = 0.03;
+const float CLOUD_DOME_SCALE = 0.5;
+
+vec3 cloud_dome_dir(vec2 uv) {
+	float bearing = (uv.x - 0.5) * TAU;
+	float v = 1.0 - uv.y;
+	float el = v * v * (PI * 0.5 + CLOUD_DOME_BELOW) - CLOUD_DOME_BELOW;
+	return vec3(cos(el) * cos(bearing), sin(el), cos(el) * sin(bearing));
+}
+
+vec2 cloud_dome_uv(vec3 d) {
+	float el = asin(clamp(d.y, -1.0, 1.0));
+	float v = sqrt(clamp((el + CLOUD_DOME_BELOW) / (PI * 0.5 + CLOUD_DOME_BELOW), 0.0, 1.0));
+	return vec2(atan(d.z, d.x) / TAU + 0.5, 1.0 - v);
+}
+
+vec4 cloud_dome_pack(vec4 v) {
+	return vec4(sqrt(v.rgb * v.a * CLOUD_DOME_SCALE), v.a);
+}
+
+// The volumetric clouds along eye_dir from cam, as `dome` drew them from `dome_cam` with the wind
+// at `dome_drift`: the wind has carried them and the camera moved since, so the dome is looked up
+// where what eye_dir meets, a little up the slab, stood from where it was drawn. Premultiplied.
+vec4 cloud_dome_look(sampler2D dome, vec3 dome_cam, vec2 dome_drift, vec3 eye_dir, vec3 cam) {
+	float h = CLOUD_HEIGHT + CLOUD_THICK * 0.4;
+	float t = cloud_distance_to(cam, eye_dir, h);
+	vec2 w = cam.xz + eye_dir.xz * t - dome_cam.xz
+		+ (cloud_wind() - dome_drift) * (CLOUD_HEIGHT / overcast_scale);
+	// On the curve the shell had seen from there.
+	float r = CLOUD_EARTH * CLOUD_HEIGHT;
+	float above = max(h - dome_cam.y, 1.0);
+	float y = sqrt(max((r + above) * (r + above) - dot(w, w), 0.0)) - r;
+	vec2 uv = cloud_dome_uv(normalize(vec3(w.x, y, w.y) + vec3(0.0, 1e-4, 0.0)));
+	float rows = float(textureSize(dome, 0).y);
+	uv.y = clamp(uv.y, 0.5 / rows, 1.0 - 0.5 / rows);
+	vec4 m = textureLod(dome, uv, 0.0);
+	return vec4(m.rgb * m.rgb / CLOUD_DOME_SCALE, m.a);
+}
+
+// The volumetric clouds along eye_dir from cam, as the domes drew them: their light, and in alpha
+// how much of the sky they hide.
+vec4 overcast_cloud_dome(vec3 eye_dir, vec3 cam) {
+	vec4 m = cloud_dome_look(cloud_dome, cloud_dome_cam, cloud_dome_drift, eye_dir, cam);
+	if (cloud_dome_blend < 1.0) {
+		m = mix(cloud_dome_look(cloud_dome_was, cloud_dome_was_cam, cloud_dome_was_drift, eye_dir, cam),
+			m, cloud_dome_blend);
+	}
+	return vec4(m.a > 0.0 ? m.rgb / m.a : vec3(0.0), m.a);
+}
+
 // Thunderheads far off (cloud_towering, towers.gdshaderinc), marched into tower_atlas by
 // OvercastTowers, a cell per storm: looked up here over `col`, the farthest first. The atlas was
 // drawn with the storms where towering_carried put them; the wind and the viewer at `cam` have
@@ -793,18 +891,11 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		vec2 layer = cloud_layer(cam, eye_dir, dist);
 		vec2 cp = layer + wind;
 		float toward = clamp(dot(eye_dir, sun) * 0.5 + 0.5, 0.0, 1.0);
-		vec3 shadow_col = overcast_skylit(ambient) * 0.9;
-		// Sunrise and sunset light the clouds in their full colour, and do for a while after the
-		// sun is gone from the ground.
-		vec3 lit_col = overcast_cloud_lit(cloud_col, sun_col, atmosphere_cloud_light);
+		vec3 lit_col;
+		vec3 shadow_col;
+		overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col);
 		float far = smoothstep(1.5 * CLOUD_HEIGHT, cloud_horizon(cam), dist);
-		// A low sun's light reaches the cloud toward it first, still gold, and the cloud far the other
-		// way last, through more air: pink and dimmer.
 		float sunset = (1.0 - smoothstep(0.0, 0.3, atmosphere_sun.y)) * (1.0 - night_amount) * atmosphere;
-		float along = sun_bearing * far;
-		lit_col *= mix(vec3(1.0), along > 0.0 ? vec3(1.15, 1.05, 0.8) : vec3(0.85, 0.62, 0.74), abs(along) * sunset);
-		// What a low sun leaves in shade is its own light gone deep, rose rather than grey.
-		shadow_col = mix(shadow_col, max(shadow_col, lit_col * vec3(0.6, 0.42, 0.55)), 0.5 * sunset);
 
 		// Each path gives the tail what it uses: the cloud's colour and cover, its body for a storm
 		// deck's mottling, how lit it is, and how much silver lining it still needs.
@@ -813,13 +904,11 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		float shade;
 		float rim;
 		if (overcast_volumetric > 0.5) {
-			float body = 0.0;
+			float body = 0.6;
 			vec4 v = vec4(0.0);
+			bool dome = cloud_dome_on > 0.5;
 			if (up > -0.02) {   // below the horizon it would be marched and thrown away
-				// The ground under the clouds, lit by the sun where they let it through and by the
-				// sky, lights their bases; ground_color stands for how much of that it gives back.
-				vec3 ground_lit = ground_color * (lit_col * max(sun.y, 0.0) * (1.0 - 0.7 * amount) + ambient);
-				v = cloud_march(cam, eye_dir, dist, cp, sun, lit_col, ambient, ground_lit, frag, body);
+				v = dome ? overcast_cloud_dome(eye_dir, cam) : overcast_volume_clouds(eye_dir, cam, frag, L, body);
 			}
 			lit = v.rgb;
 			cover = v.a * smoothstep(-0.02, 0.06, up);
@@ -827,7 +916,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			if (storm > 0.0 && v.a > 0.0) {
 				// A closed deck is all but one density to the march: its bellies come from the
 				// flat layer's pattern.
-				storm_body = mix(storm_body, storm_body_of(cloud_density(cp)), 0.75 * storm);
+				storm_body = mix(storm_body, storm_body_of(cloud_density(cp)), dome ? 1.0 : 0.75 * storm);
 			}
 			shade = clamp(dot(lit, OVERCAST_LUMA) / max(dot(lit_col, OVERCAST_LUMA), 1e-3), 0.0, 1.0);
 			rim = 0.0;   // the march's phase lights thin edges itself
