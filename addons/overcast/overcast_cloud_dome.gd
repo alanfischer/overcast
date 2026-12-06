@@ -14,9 +14,11 @@ const _Towers = preload("res://addons/overcast/overcast_towers.gd")
 const _DomeShader = preload("res://addons/overcast/shaders/clouds_dome.gdshader")
 const SIZE := Vector2i(4096, 1024)
 const STRIPS := 32
-## How far the camera may have come from where the domes were drawn, against the cloud's height,
-## before sliding them would show the slab's depth wrong: past it (a teleport, a respawn) the sky
-## marches the clouds itself until a dome is drawn from the new place.
+## How far the camera may move in one frame, against the cloud's height, before the domes are
+## dropped: past it (a teleport, a respawn) sliding them would show the slab's depth wrong, and the
+## sky marches the clouds itself until a dome is drawn from the new place. Moving steadily, however
+## fast and at however few frames a second, keeps sliding them while new ones are drawn: dropping
+## them then would pop the clouds twice each time, to the march and back.
 const JUMP := 0.25
 ## Seconds between looks for a change, while the wind and the camera stand still.
 const CHECK_EVERY := 0.25
@@ -33,6 +35,8 @@ var _whole := 0
 ## The strip of the third drawn next; -1 while none is being drawn.
 var _strip := -1
 var _next_check := 0
+## Where the camera was last frame (_jumped).
+var _last_cam := Vector3.ZERO
 
 
 func _init(sky: RID) -> void:
@@ -45,7 +49,7 @@ func tick() -> void:
 		if _whole > 0 or _strip >= 0:
 			free_domes()
 		return
-	if _whole > 0 and _jumped():
+	if _jumped() and _whole > 0:
 		_restart()
 	if _strip >= STRIPS:
 		_swap()
@@ -76,7 +80,10 @@ func free_domes() -> void:
 
 func _jumped() -> bool:
 	var height = _Globals.value("overcast_height")
-	return height is float and _Towers.cam_position().distance_to(_oldest()["cam"]) > JUMP * height
+	var cam := _Towers.cam_position()
+	var moved := cam.distance_to(_last_cam)
+	_last_cam = cam
+	return height is float and moved > JUMP * height
 
 
 ## The dome the sky fades from: the one before the newest, while there is one.
