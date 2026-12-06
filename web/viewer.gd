@@ -20,10 +20,14 @@ var _page: JavaScriptObject
 var _callbacks := []  # the page's handles on us live as long as these
 var _since := 0.0
 ## Test switches, for finding a fault in the browser: P the cloud panoramas off (the sky marches
-## the clouds itself), H the haze off, G the ground hidden; R back to the start, facing the same way.
+## the clouds itself), H the haze off, G the ground hidden, O every object in the scene hidden (all
+## but the sky); R back to the start, facing the same way.
 var _no_dome := false
 var _no_haze := false
 var _no_ground := false
+var _no_objects := false
+## What O hid, to show again.
+var _hidden: Array[GeometryInstance3D] = []
 
 
 func _ready() -> void:
@@ -119,6 +123,8 @@ func _process(delta: float) -> void:
 		var haze: Node3D = weather.get_node_or_null("RainHaze")
 		if haze:
 			haze.visible = false
+	if _no_objects:
+		_hide_objects(self)
 	if _now and sky.placed:
 		sky.unix_time = Time.get_unix_time_from_system()
 	_since += delta
@@ -126,6 +132,16 @@ func _process(delta: float) -> void:
 		return
 	_since = 0.0
 	_page.overcastStatus(JSON.stringify(_status()))
+
+
+## Hides every mesh under `node`, internal ones too, each frame (the weather shows its own again).
+func _hide_objects(node: Node) -> void:
+	for child in node.get_children(true):
+		if child is GeometryInstance3D and child.visible:
+			child.visible = false
+			if not _hidden.has(child):
+				_hidden.append(child)
+		_hide_objects(child)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -145,10 +161,18 @@ func _unhandled_input(event: InputEvent) -> void:
 						for child in body.get_children():
 							if child is MeshInstance3D:
 								child.visible = not _no_ground
+			KEY_O:
+				_no_objects = not _no_objects
+				if not _no_objects:
+					for g in _hidden:
+						if is_instance_valid(g):
+							g.visible = true
+					_hidden.clear()
 			KEY_R:
 				demo.camera.position = STAND
 		var on := []
-		for t in [[_no_dome, "panorama off (P)"], [_no_haze, "haze off (H)"], [_no_ground, "ground hidden (G)"]]:
+		for t in [[_no_dome, "panorama off (P)"], [_no_haze, "haze off (H)"], [_no_ground, "ground hidden (G)"],
+				[_no_objects, "all objects hidden (O)"]]:
 			if t[0]:
 				on.append(t[1])
 		if on.is_empty():
