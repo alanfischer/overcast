@@ -11,6 +11,7 @@ const GLOBALS := {
 	"overcast_height": ["float", 100.0],
 	"overcast_scale": ["float", 2.2],
 	"overcast_cloud_drift": ["vec2", Vector2.ZERO],
+	"overcast_viewer": ["vec3", Vector3.ZERO],
 	"overcast_softness": ["float", 0.1],
 	"overcast_cover": ["float", 0.0],
 	"overcast_shadow": ["float", 0.0],

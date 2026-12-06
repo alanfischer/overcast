@@ -146,6 +146,10 @@ static func _advance() -> void:
 	_drift_usec = now
 	if _fade < 1.0:
 		_fade_cover_maps(dt)
+	var tree := Engine.get_main_loop() as SceneTree
+	var camera := tree.root.get_camera_3d() if tree else null
+	if camera and camera.global_position != Globals.value("overcast_viewer"):
+		_set_global("overcast_viewer", camera.global_position)
 	if _drift_rate == Vector2.ZERO:
 		return
 	_drift_x += _drift_rate.x * dt

@@ -10,6 +10,7 @@ uniform vec2 drawn_drift = vec2(0.0);
 uniform vec2 strip = vec2(0.0, 1.0);
 
 #define OVERCAST_HELD_DRIFT drawn_drift
+#define OVERCAST_VIEWER drawn_cam
 #include "res://addons/overcast/shaders/sky.gdshaderinc"
 
 void fragment() {

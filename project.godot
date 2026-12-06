@@ -45,6 +45,10 @@ overcast_cloud_drift={
 "type": "vec2",
 "value": Vector2(0, 0)
 }
+overcast_viewer={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
 overcast_softness={
 "type": "float",
 "value": 0.1

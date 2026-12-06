@@ -11,6 +11,12 @@ global uniform sampler2D overcast_noise : filter_linear_mipmap, repeat_enable;
 global uniform float overcast_height;    // metres over the origin
 global uniform float overcast_scale;     // noise units per overcast_height
 global uniform vec2 overcast_cloud_drift;      // noise units the wind has carried the pattern
+// Where the clouds are seen from, world space: the camera (OvercastClouds sets it each frame), or
+// what a shader drawing them ahead of time defines OVERCAST_VIEWER as.
+#ifndef OVERCAST_VIEWER
+global uniform vec3 overcast_viewer;
+#define OVERCAST_VIEWER overcast_viewer
+#endif
 global uniform float overcast_softness;
 global uniform float overcast_cover;     // how much of the sky is cloud, storm included
 global uniform float overcast_shadow;    // how much of the sky's share a cloud takes off; 0 for none
@@ -146,9 +152,9 @@ vec2 cloud_layer(vec3 origin, vec3 dir, float dist) {
 const float CLOUD_MAP_FIELD = 0.73;
 const float EARTH_KM = 6371.0;
 
-// Where on a cover map a shell `height` over the origin is met at world point w (xz), the map
-// carried `carried` world units by the wind since it was laid, and how far inside the map that is
-// (0 off it) in .z. The shell curls down to the horizon a few heights out, where the real layer
+// Where on a cover map a shell `height` over the origin is met w (xz) from the viewer, the map
+// `carried` world units off (the wind since it was laid, and the viewer's own way from the
+// origin), and how far inside the map that is (0 off it) in .z. The shell curls down to the horizon a few heights out, where the real layer
 // runs on for a hundred km or more: a point is looked up where the real cloud seen at its
 // elevation and bearing would be. The carrying is added after, in real metres: added to w, it
 // ran the map off past the shell's horizon within a minute of wind and swept its edges across
@@ -157,12 +163,16 @@ vec3 cloud_map_uv(vec2 w, float height, vec2 carried) {
 	float rho = length(w);
 	float r = CLOUD_EARTH * CLOUD_HEIGHT;
 	float y = sqrt(max((r + height) * (r + height) - rho * rho, 0.0)) - r;
-	// The sine of its elevation, and kilometres along the ground to the real layer seen there,
-	// the stable form.
-	float s = y * inversesqrt(y * y + max(rho * rho, 1e-6));
+	// The sine and cosine of its elevation; kilometres along the sightline to the real layer seen
+	// there (the stable form), and along the ground under it. Taken along the sightline instead,
+	// overhead lay the layer's height out in every bearing at once, and the map tore apart there.
+	float k = inversesqrt(y * y + max(rho * rho, 1e-6));
+	float s = y * k;
+	float c = rho * k;
 	float h = height / overcast_cover_map_frame.w * 0.001;
-	float d = (2.0 * EARTH_KM * h + h * h)
+	float t = (2.0 * EARTH_KM * h + h * h)
 		/ (sqrt(EARTH_KM * EARTH_KM * s * s + 2.0 * EARTH_KM * h + h * h) + EARTH_KM * s);
+	float d = EARTH_KM * atan(t * c, EARTH_KM + t * s);
 	vec2 real = (rho > 1e-3 ? w / rho * d * 1000.0 : vec2(0.0)) + carried / overcast_cover_map_frame.w;
 	vec2 east = overcast_cover_map_frame.xy;
 	vec2 north = vec2(east.y, -east.x);
@@ -182,7 +192,10 @@ vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 	}
 	float to_world = CLOUD_HEIGHT / overcast_scale;
 	vec2 wind = cloud_wind();
-	vec3 at = cloud_map_uv((q - wind) * to_world, height, (wind - place.xy) * to_world);
+	// From the viewer: the map is laid by elevation and bearing as seen from where they stand,
+	// and they stand as far from its centre as they have walked from the origin.
+	vec3 at = cloud_map_uv((q - wind) * to_world - OVERCAST_VIEWER.xz, height,
+		(wind - place.xy) * to_world + OVERCAST_VIEWER.xz);
 	vec2 uv = clamp(at.xy, 0.0, 1.0);
 	vec4 m = textureLod(overcast_cover_map, vec2((uv.x + half) * 0.5, uv.y), 0.0);
 	float rise = log(max(m.g * COVER_TOP_KM, 0.05) / max(height / overcast_cover_map_frame.w * 0.001, 0.05));
