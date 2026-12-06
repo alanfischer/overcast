@@ -40,8 +40,9 @@ static func _set_global(key: String, v: Variant) -> void:
 
 
 ## Ray-march the clouds through 3D noise rather than shading one flat layer; the ground's cloud
-## shadows follow. About a millisecond at 720p on an M1 on gl_compatibility; the volume itself is
-## built (~0.2 s) only once a sky is drawing it.
+## shadows follow. A drawing sky marches them ahead of time into a panorama (OvercastCloudDome), so
+## they cost about what the flat layer does; the volume itself is built (~0.2 s) only once a sky
+## is drawing it.
 static func set_volumetric(enabled: bool) -> void:
 	_volumetric = enabled
 	_set_global("overcast_volumetric", 1.0 if enabled else 0.0)

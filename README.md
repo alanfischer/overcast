@@ -134,8 +134,12 @@ switches, and a mode where showers come and go on their own.
   changes, so each pixel costs one texture read. The sunset needs the sun to set, so leave
   `sun_follows_time` on.
 - **Volumetric clouds**: `OvercastClouds.set_volumetric(true)` ray-marches the clouds through 3D
-  noise. That costs about a millisecond at 720p on an M1 on Compatibility. The radiance cubemap
-  pass skips the clouds, so ambient light stays cheap.
+  noise, lit as droplets scatter sunlight: a sharp forward lobe for silver linings, light
+  scattered many times reaching grey into the bases, the sky lighting them from above and the
+  ground from below. The march runs ahead of time into a panorama all round the camera, a strip a
+  frame, and the sky slides it with the wind and the camera, fading from one panorama to the next,
+  so it costs the same at any resolution (under the flat clouds' cost on an M1 at 1080p on
+  Compatibility). The radiance cubemap pass skips the clouds, so ambient light stays cheap.
 - **`OvercastMaterials`** gives StandardMaterial3Ds cloud shadows, wet ground and snow.
   `apply(root, puddle_scale, snow_scale)` swaps each one under `root` for a ShaderMaterial
   (`shaders/standard.gdshaderinc`) that draws it the same way and adds the clouds, rain and snow. The

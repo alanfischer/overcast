@@ -47,8 +47,6 @@ const float TOWER_LOBES = 0.5;
 const float TOWER_SKIN = 0.1;
 // The anvil's root's lobes against the tower's.
 const float TOWER_HEAP = 0.8;
-// The sun's share against the sky's, so a sunlit face lands just under white.
-const float TOWER_SUN = 0.75;
 const int TOWER_STEPS = 128;
 const int TOWER_LIGHT_STEPS = 6;
 
@@ -395,8 +393,11 @@ vec4 tower_march(vec3 dir, vec2 span, Tower s, vec3 sun, vec3 cloud_col, vec3 su
 	vec3 light_top = overcast_cloud_lit(cloud_col, sun_col, tower_air_light(s.at, s.top + 1.0, noon));
 	// The ground under the storm, lit or in the storm's own shadow, lights its base a little.
 	vec3 bounce = light_base * 0.08 * max(sun.y, 0.0);
+	float last_phase;
+	vec4 phases = cloud_octave_phases(c, last_phase);
 	vec3 scattered = vec3(0.0);
 	float trans = 1.0;
+	float od_eye = 0.0;
 	float depth_sum = 0.0;
 	float weight = 0.0;
 	float t = span.x;
@@ -447,29 +448,20 @@ vec4 tower_march(vec3 dir, vec2 span, Tower s, vec3 sun, vec3 cloud_col, vec3 su
 			float yn = clamp((q.y - s.base) / (s.top - s.base), 0.0, 1.0);
 			vec3 lit = yn < 0.5 ? mix(light_base, light_mid, yn * 2.0) : mix(light_mid, light_top, yn * 2.0 - 1.0);
 			lit = mix(lit, light_top, anvil);
-			// Light scattered once keeps the sun's direction, sharply forward off droplets: the
-			// silver lining. Each further scattering reaches deeper and forgets the direction more.
+			// Light in cloud as the droplets scatter it (cloud_scatter): the silver lining off thin
+			// edges, a body lit grey by what diffused through it, a core the sun never reaches dark.
 			// Rain's big drops throw their light on in a narrower cone, less of it to the side.
 			float cloud_share = sigma.x / total;
-			float ms = 0.0;
-			float a = 1.0;
-			float b = 1.0;
-			float g = mix(0.55, 1.0, cloud_share);
-			for (int k = 0; k < 4; k++) {
-				float phase = mix(hg_phase(c, 0.8 * g), hg_phase(c, -0.2 * g), 0.3);
-				ms += b * phase * exp(-od * a);
-				a *= 0.25;
-				b *= 0.6;
-				g *= 0.5;
-			}
-			float powder = mix(1.0 - exp(-sigma.x * 0.25), 1.0, 0.5 + 0.5 * c);
-			// The sky's light comes down through the cloud over q, scattered on as it goes; from
-			// the side a little reaches anywhere. The ground lights the bases.
+			float ms = cloud_scatter(od, phases, last_phase);
+			// The sky's light comes down through the cloud over q, and near the face the eye came in
+			// by, the sky beyond it lights it too. The ground lights the bases.
 			float up_anvil;
 			float od_up = dot(tower_density(q + vec3(0.0, 0.8, 0.0), s, 0.0, up_anvil), vec2(1.8));
-			vec3 sky = skylit * mix(0.25, 0.55, exp(-od_up * 0.3)) + bounce * (1.0 - yn);
-			vec3 radiance = lit * ms * TOWER_SUN * mix(0.6, 1.0, powder) * mix(0.6, 1.0, cloud_share) * light_strength + sky;
-			float absorbed = 1.0 - exp(-total * fine);
+			float step_od = total * fine;
+			vec3 sky = skylit * cloud_sky_in(od_up, od_eye + 0.5 * step_od) + bounce * (1.0 - yn);
+			vec3 radiance = lit * ms * CLOUD_SUN * mix(0.6, 1.0, cloud_share) * light_strength + sky;
+			float absorbed = 1.0 - exp(-step_od);
+			od_eye += step_od;
 			scattered += trans * radiance * absorbed;
 			depth_sum += trans * absorbed * t;
 			weight += trans * absorbed;

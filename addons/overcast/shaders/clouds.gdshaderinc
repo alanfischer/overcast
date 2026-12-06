@@ -50,6 +50,12 @@ vec2 cloud_tex2(vec2 p) {
 	return texture(overcast_noise, p / CLOUD_TILE).rg;
 }
 
+// As cloud_tex2 at the noise's full detail: for a ray march, where neighbouring pixels' samples
+// lie apart and the mip level they would pick is noise.
+vec2 cloud_tex2_sharp(vec2 p) {
+	return textureLod(overcast_noise, p / CLOUD_TILE, 0.0).rg;
+}
+
 float cloud_tex(vec2 p) {
 	return cloud_tex2(p).r;
 }
@@ -67,14 +73,21 @@ float cloud_stratus() {
 // The layer spread out (overcast_sheet) from density `n` at noise point cp: toward
 // stratocumulus, rolls of cells packed side by side across the wind with thin gaps between;
 // toward stratus, broad smooth patches that close into one even sheet.
-float cloud_spread(vec2 cp, float n) {
+// `sharp` as cloud_tex2_sharp.
+float cloud_spread_at(vec2 cp, float n, bool sharp) {
 	if (overcast_sheet <= 0.0) {
 		return n;
 	}
-	vec2 t = cloud_tex2(vec2(cp.x * 0.5, cp.y * 0.9) + vec2(4.2, 1.1));
+	vec2 tp = vec2(cp.x * 0.5, cp.y * 0.9) + vec2(4.2, 1.1);
+	vec2 ep = cp * 0.12 + vec2(1.3, 5.9);
+	vec2 t = sharp ? cloud_tex2_sharp(tp) : cloud_tex2(tp);
 	float cells = 0.85 - t.g * 0.75 + (n - 0.5) * 0.3;
-	float even = 0.62 + (cloud_tex(cp * 0.12 + vec2(1.3, 5.9)) - 0.5) * 0.7 + (n - 0.5) * 0.06;
+	float even = 0.62 + ((sharp ? cloud_tex2_sharp(ep).r : cloud_tex(ep)) - 0.5) * 0.7 + (n - 0.5) * 0.06;
 	return mix(mix(n, cells, min(overcast_sheet * 2.0, 1.0)), even, cloud_stratus());
+}
+
+float cloud_spread(vec2 cp, float n) {
+	return cloud_spread_at(cp, n, false);
 }
 
 // Perlin swelling into round billows: worley cells push the outline out into lobes, so a cloud's
@@ -107,9 +120,16 @@ float cloud_horizon(vec3 origin) {
 	return cloud_horizon_at(origin, CLOUD_HEIGHT);
 }
 
+// A shader drawing the clouds ahead of time (clouds_dome.gdshader) holds the wind where it drew.
+#ifdef OVERCAST_HELD_DRIFT
+vec2 cloud_wind() {
+	return OVERCAST_HELD_DRIFT;
+}
+#else
 vec2 cloud_wind() {
 	return overcast_cloud_drift;
 }
+#endif
 
 // As cloud_layer, for a shell `height` over the origin, scaled as the layer is by its own.
 vec2 cloud_layer_at(vec3 origin, vec3 dir, float dist, float height) {
@@ -229,7 +249,7 @@ float cloud_coverage(float n, float amount) {
 // The volumetric clouds' weather map: how much cloud stands over noise point cp, 0 to 1. Smooth
 // and broad, as the 3D noise carves the clouds themselves out of it.
 float cloud_weather(vec2 cp, float field) {
-	float n = cloud_spread(cp, cloud_tex(cp * 0.45) + field);
+	float n = cloud_spread_at(cp, cloud_tex2_sharp(cp * 0.45).r + field, true);
 	float edge = mix(0.75, 0.25, overcast_cover);
 	return smoothstep(edge - 0.15, edge + 0.25, n);
 }
@@ -241,9 +261,9 @@ global uniform sampler3D overcast_volume : filter_linear, repeat_enable;
 // metres one tile of overcast_volume spans
 #define VOLUME_TILE (360.0 * CLOUD_M)
 #define DETAIL_TILE (70.0 * CLOUD_M)
-const int LIGHT_STEPS = 4;
+const int LIGHT_STEPS = 5;
 // per metre at full density
-#define EXTINCTION (0.3 / CLOUD_M)
+#define EXTINCTION (0.8 / CLOUD_M)
 
 // How far up the slab p is, 0 at its base and 1 at its top, seen from `viewer`: on the curve
 // cloud_distance_to puts the shells on, a planet under the viewer. Measured flat, a distant cloud
@@ -273,14 +293,12 @@ float cloud_volume_bulk(vec3 p, vec3 viewer, vec3 wind, float fair, float weathe
 		return 0.0;
 	}
 	float s = texture(overcast_volume, (p + wind) / VOLUME_TILE).r;
-	return clamp((s - (1.0 - cov)) / max(cov, 1e-3), 0.0, 1.0) * cov;
+	return clamp((s - (1.0 - cov)) / max(cov, 1e-3), 0.0, 1.0);
 }
 
 // Cloud density at world point p as the eye meets it, 0 to 1: cloud_volume_bulk with its edges
-// eroded, and what is left twice as dense. `crease` comes back as how deep between billows p is,
-// 0 to 1.
-float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float weather, out float crease) {
-	crease = 0.0;
+// eroded, and what is left twice as dense.
+float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float weather) {
 	float d = cloud_volume_bulk(p, viewer, wind, fair, weather);
 	if (d <= 0.0) {
 		return 0.0;
@@ -288,7 +306,6 @@ float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float wea
 	float e = texture(overcast_volume, (p + wind * 1.3) / DETAIL_TILE).g;
 	// Wispy at the base, billowed higher up.
 	e = mix(1.0 - e, e, clamp(cloud_height_frac(p, viewer) * 4.0, 0.0, 1.0));
-	crease = smoothstep(0.45, 0.9, e);
 	return clamp(2.0 * (d - e * 0.5) / (1.0 - e * 0.5), 0.0, 1.0);
 }
 
