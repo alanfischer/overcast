@@ -475,6 +475,10 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 			vec3 core = look.rgb * min(bright * 2.5, 1.3) * smoothstep(rr, rr * 0.3, d);
 			vec3 glare = look.rgb * min(bright, 20.0) * 0.012 * exp(-d / (rr * 2.0));
 			col += (core + glare) * point_seen * (1.0 - disc_share);
+			// In a lit sky, only what is well over the limit stays, as a faint speck a pixel wide
+			// with no glare, lifting the sky a little: Venus at its brightest, findable if looked for.
+			float speck = smoothstep(0.0, 1.5, limit - look.a) * drowned * sky_lum * 0.5;
+			col += look.rgb * speck * smoothstep(px * 1.2, px * 0.3, d) * seen * (1.0 - disc_share);
 		}
 		if (disc_share <= 0.0) {
 			continue;
