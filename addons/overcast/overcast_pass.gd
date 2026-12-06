@@ -37,14 +37,14 @@ static func make_strips(size: Vector2i, shader: Shader) -> Dictionary:
 	return rids
 
 
-## Draws strip `strip` of `strips`, top first, into a make_strips pass `size` big; its shader's
-## `strip` uniform gets the rows (0 to 1) drawn.
-static func draw_strip(rids: Dictionary, strip: int, strips: int, size: Vector2i) -> void:
+## Draws `count` strips from strip `strip` of `strips`, top first, into a make_strips pass `size`
+## big; its shader's `strip` uniform gets the rows (0 to 1) drawn.
+static func draw_strip(rids: Dictionary, strip: int, strips: int, size: Vector2i, count := 1) -> void:
 	var rs := RenderingServer
-	var rows := Vector2(strip, strip + 1) / float(strips)
+	var rows := Vector2(strip, strip + count) / float(strips)
 	rs.material_set_param(rids["material"], &"strip", rows)
 	rs.canvas_item_clear(rids["item"])
-	rs.canvas_item_add_rect(rids["item"], Rect2(0.0, rows.x * size.y, size.x, size.y / float(strips)), Color.WHITE)
+	rs.canvas_item_add_rect(rids["item"], Rect2(0.0, rows.x * size.y, size.x, (rows.y - rows.x) * size.y), Color.WHITE)
 	rs.viewport_set_update_mode(rids["viewport"], RenderingServer.VIEWPORT_UPDATE_ONCE)
 
 

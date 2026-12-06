@@ -2,7 +2,8 @@ extends RefCounted
 ## A sky's volumetric clouds (OvercastClouds.set_volumetric), marched ahead of time all round into
 ## a panorama (shaders/clouds_dome.gdshader) for the sky to look up: marched per pixel they cost
 ## the most of anything in the sky, and more the bigger the screen. A strip a frame, so the cost is
-## fixed and small, into one panorama while the sky reads the two drawn before it. The sky slides
+## fixed and small, into one panorama while the sky reads the two drawn before it (more strips a
+## frame while the camera moves, so the domes keep near it). The sky slides
 ## each by how far the wind and the camera have moved since it was drawn, and fades from the older
 ## to the newer as the next is drawn: the wind reshapes the clouds as it carries them, which no
 ## slide follows, and a dome swapped in whole would jump.
@@ -20,6 +21,12 @@ const STRIPS := 32
 ## fast and at however few frames a second, keeps sliding them while new ones are drawn: dropping
 ## them then would pop the clouds twice each time, to the march and back.
 const JUMP := 0.25
+## How far behind the camera, against the cloud's height, the oldest dome the sky reads may fall
+## while it moves: the slide puts the whole slab at one depth, so past a small part of the height it
+## smears the clouds into streaks fanning from over where the dome was drawn. A moving camera has
+## the next dome drawn in more strips a frame, up to MOST_STRIPS, to keep within it.
+const LAG := 0.08
+const MOST_STRIPS := 8
 ## Seconds between looks for a change, while the wind and the camera stand still.
 const CHECK_EVERY := 0.25
 
@@ -35,8 +42,9 @@ var _whole := 0
 ## The strip of the third drawn next; -1 while none is being drawn.
 var _strip := -1
 var _next_check := 0
-## Where the camera was last frame (_jumped).
+## Where the camera was last frame, and how far it has come since (_jumped).
 var _last_cam := Vector3.ZERO
+var _moved := 0.0
 
 
 func _init(sky: RID) -> void:
@@ -59,8 +67,18 @@ func tick() -> void:
 		_begin()
 	if _whole > 1:
 		RenderingServer.material_set_param(_sky, &"cloud_dome_blend", float(_strip) / STRIPS)
-	_Pass.draw_strip(_domes[2], _strip, STRIPS, SIZE)
-	_strip += 1
+	var count := mini(_strips_now(), STRIPS - _strip)
+	_Pass.draw_strip(_domes[2], _strip, STRIPS, SIZE, count)
+	_strip += count
+
+
+## Strips to draw this frame: one standing still; moving, enough that the oldest dome read, about
+## three domes' drawing behind, stays within LAG of the cloud's height.
+func _strips_now() -> int:
+	var height = _Globals.value("overcast_height")
+	if not height is float or _moved <= 0.0:
+		return 1
+	return clampi(ceili(3.0 * STRIPS * _moved / (LAG * height)), 1, MOST_STRIPS)
 
 
 ## Whether the sky shows the clouds from a dome drawn whole in the light and weather there are
@@ -81,9 +99,9 @@ func free_domes() -> void:
 func _jumped() -> bool:
 	var height = _Globals.value("overcast_height")
 	var cam := _Towers.cam_position()
-	var moved := cam.distance_to(_last_cam)
+	_moved = cam.distance_to(_last_cam)
 	_last_cam = cam
-	return height is float and moved > JUMP * height
+	return height is float and _moved > JUMP * height
 
 
 ## The dome the sky fades from: the one before the newest, while there is one.
