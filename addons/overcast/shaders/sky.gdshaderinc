@@ -448,9 +448,12 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 	}
 	vec3 dir = star_basis * eye_dir;
 	float px = max(length(fwidth(eye_dir)), 1e-5);
-	float limit = overcast_star_limit(amount, overcast_drowned(sky_lum));
+	float drowned = overcast_drowned(sky_lum);
+	float limit = overcast_star_limit(amount, drowned);
 	float low = 1.0 - smoothstep(0.0, 0.35, up);
 	float seen = smoothstep(-0.005, 0.01, up) * mix(1.0, 0.35, low);
+	// A point is lost in a lit sky as a star is: Venus shows through twilight, not the blue day.
+	float point_seen = seen * (1.0 - drowned);
 	float lit_by = mix(0.45, moon_energy, night_amount);
 	for (int i = 0; i < body_count; i++) {
 		vec4 at = texelFetch(body_data, ivec2(0, i), 0);
@@ -471,7 +474,7 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 			float bright = overcast_star_bright(look.a, limit);
 			vec3 core = look.rgb * min(bright * 2.5, 1.3) * smoothstep(rr, rr * 0.3, d);
 			vec3 glare = look.rgb * min(bright, 20.0) * 0.012 * exp(-d / (rr * 2.0));
-			col += (core + glare) * seen * (1.0 - disc_share);
+			col += (core + glare) * point_seen * (1.0 - disc_share);
 		}
 		if (disc_share <= 0.0) {
 			continue;
