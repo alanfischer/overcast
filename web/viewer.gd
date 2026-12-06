@@ -19,9 +19,15 @@ var _notes := {}
 var _page: JavaScriptObject
 var _callbacks := []  # the page's handles on us live as long as these
 var _since := 0.0
+## Test switches, for finding a fault in the browser: P the cloud panoramas off (the sky marches
+## the clouds itself), H the haze off, G the ground hidden; R back to the start, facing the same way.
+var _no_dome := false
+var _no_haze := false
+var _no_ground := false
 
 
 func _ready() -> void:
+	process_priority = 100  # after the weather, so the test switches win
 	demo = Demo.instantiate()
 	demo.buildings = false
 	add_child(demo)
@@ -107,6 +113,12 @@ func _feed(kind: GDScript, label: String, on: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if _no_dome:
+		RenderingServer.material_set_param(sky.get_rid(), &"cloud_dome_on", 0.0)
+	if _no_haze:
+		var haze: Node3D = weather.get_node_or_null("RainHaze")
+		if haze:
+			haze.visible = false
 	if _now and sky.placed:
 		sky.unix_time = Time.get_unix_time_from_system()
 	_since += delta
@@ -117,6 +129,32 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_P:
+				_no_dome = not _no_dome
+				var dome = sky.get("_dome")
+				if not _no_dome and dome and dome.get("_whole") > 0:
+					RenderingServer.material_set_param(sky.get_rid(), &"cloud_dome_on", 1.0)
+			KEY_H:
+				_no_haze = not _no_haze
+			KEY_G:
+				_no_ground = not _no_ground
+				for body in demo.get_children():
+					if body is StaticBody3D:
+						for child in body.get_children():
+							if child is MeshInstance3D:
+								child.visible = not _no_ground
+			KEY_R:
+				demo.camera.position = STAND
+		var on := []
+		for t in [[_no_dome, "panorama off (P)"], [_no_haze, "haze off (H)"], [_no_ground, "ground hidden (G)"]]:
+			if t[0]:
+				on.append(t[1])
+		if on.is_empty():
+			_notes.erase("Test")
+		else:
+			_notes["Test"] = ", ".join(on)
 	var zoom := 0.0
 	if event is InputEventMouseButton and event.pressed:
 		zoom = {MOUSE_BUTTON_WHEEL_UP: 1.0 / 1.1, MOUSE_BUTTON_WHEEL_DOWN: 1.1}.get(event.button_index, 0.0)
