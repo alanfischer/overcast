@@ -18,8 +18,7 @@ void fragment() {
 	if (overcast_cover > 0.0 || cloud_map_laid()) {
 		OvercastLight L;
 		overcast_air(dir, L);
-		float body;
-		v = overcast_volume_clouds(dir, drawn_cam, FRAGCOORD.xy, L, body);
+		v = overcast_volume_clouds(dir, drawn_cam, FRAGCOORD.xy, L);
 	}
 	v = cloud_dome_pack(v);
 	COLOR = vec4(v.a > 0.0 ? overcast_dither(v.rgb, FRAGCOORD.xy) : vec3(0.0), v.a);

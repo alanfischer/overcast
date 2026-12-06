@@ -47,8 +47,6 @@ const float TOWER_LOBES = 0.5;
 const float TOWER_SKIN = 0.1;
 // The anvil's root's lobes against the tower's.
 const float TOWER_HEAP = 0.8;
-// The sun's share against the sky's, so a sunlit face lands just under white.
-const float TOWER_SUN = 1.6;
 const int TOWER_STEPS = 128;
 const int TOWER_LIGHT_STEPS = 6;
 
@@ -459,11 +457,11 @@ vec4 tower_march(vec3 dir, vec2 span, Tower s, vec3 sun, vec3 cloud_col, vec3 su
 			// by, the sky beyond it lights it too. The ground lights the bases.
 			float up_anvil;
 			float od_up = dot(tower_density(q + vec3(0.0, 0.8, 0.0), s, 0.0, up_anvil), vec2(1.8));
-			float od_here = od_eye + 0.5 * total * fine;
-			vec3 sky = skylit * max(cloud_diffuse(od_up), 0.5 * cloud_diffuse(od_here)) + bounce * (1.0 - yn);
-			vec3 radiance = lit * ms * TOWER_SUN * mix(0.6, 1.0, cloud_share) * light_strength + sky;
-			float absorbed = 1.0 - exp(-total * fine);
-			od_eye += total * fine;
+			float step_od = total * fine;
+			vec3 sky = skylit * cloud_sky_in(od_up, od_eye + 0.5 * step_od) + bounce * (1.0 - yn);
+			vec3 radiance = lit * ms * CLOUD_SUN * mix(0.6, 1.0, cloud_share) * light_strength + sky;
+			float absorbed = 1.0 - exp(-step_od);
+			od_eye += step_od;
 			scattered += trans * radiance * absorbed;
 			depth_sum += trans * absorbed * t;
 			weight += trans * absorbed;

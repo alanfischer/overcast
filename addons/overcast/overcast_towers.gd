@@ -19,11 +19,6 @@ const REDRAW_DRIFT := 2.0
 const REDRAW_CHANGE := 0.004
 ## Seconds between looks for a change, while the atlas stands.
 const CHECK_EVERY := 0.25
-## The atlas shader's parameters that are not the sky's, or that do not change what it draws:
-## the stars and planets turn with the clock and would draw it again every look.
-const _NOT_INPUTS := [&"strip", &"towering_carried", &"tower_atlas", &"flash_color", &"flash_dir"]
-const _NOT_INPUT_PREFIXES := ["star_", "body_", "night_stars"]
-
 ## The atlas shader's parameters the sky sets, by name: what the atlas is drawn from.
 static var _inputs: Array[StringName] = []
 
@@ -52,13 +47,7 @@ func tick() -> void:
 		if not _stale():
 			return
 		_begin()
-	var rs := RenderingServer
-	var back := _back()
-	var rows := Vector2(_strip, _strip + 1) / float(STRIPS)
-	rs.material_set_param(back["material"], &"strip", rows)
-	rs.canvas_item_clear(back["item"])
-	rs.canvas_item_add_rect(back["item"], Rect2(0.0, rows.x * SIZE.y, SIZE.x, SIZE.y / float(STRIPS)), Color.WHITE)
-	rs.viewport_set_update_mode(back["viewport"], RenderingServer.VIEWPORT_UPDATE_ONCE)
+	_Pass.draw_strip(_back(), _strip, STRIPS, SIZE)
 	_strip += 1
 
 
@@ -93,36 +82,31 @@ func _carried() -> Vector2:
 	var km = RenderingServer.material_get_param(_sky, &"towering_km")
 	if not drift is Vector2 or not scale is float or scale <= 0.0 or not base is float or not km is float:
 		return Vector2.ZERO
+	var cam := cam_position()
+	return -drift * (base * 0.001) / scale - Vector2(cam.x, cam.z) * km
+
+
+## Where the camera drawing the sky is.
+static func cam_position() -> Vector3:
 	var tree := Engine.get_main_loop() as SceneTree
 	var camera := tree.root.get_camera_3d() if tree else null
-	var cam := camera.global_position if camera else Vector3.ZERO
-	return -drift * (base * 0.001) / scale - Vector2(cam.x, cam.z) * km
+	return camera.global_position if camera else Vector3.ZERO
 
 
 func _read_inputs() -> Array:
 	if _inputs.is_empty():
-		for u in _AtlasShader.get_shader_uniform_list():
-			var name: String = u["name"]
-			if not name in _NOT_INPUTS and not _NOT_INPUT_PREFIXES.any(func(p: String) -> bool: return name.begins_with(p)):
-				_inputs.append(name)
-	var values := []
-	values.resize(_inputs.size())
-	for i in _inputs.size():
-		values[i] = RenderingServer.material_get_param(_sky, _inputs[i])
-	return values
+		_inputs = _Pass.inputs(_AtlasShader, ["strip"])
+	return _Pass.read(_sky, _inputs)
 
 
 func _begin() -> void:
 	while _atlases.size() < 2:
-		_atlases.append(_make_atlas())
-	var rs := RenderingServer
+		_atlases.append(_Pass.make_strips(SIZE, _AtlasShader))
 	var back := _back()
 	back["inputs"] = _read_inputs()
 	back["carried"] = _carried()
-	for i in _inputs.size():
-		if back["inputs"][i] != null:
-			rs.material_set_param(back["material"], _inputs[i], back["inputs"][i])
-	rs.material_set_param(back["material"], &"towering_carried", back["carried"])
+	_Pass.write(back["material"], _inputs, back["inputs"])
+	RenderingServer.material_set_param(back["material"], &"towering_carried", back["carried"])
 	_strip = 0
 
 
@@ -138,16 +122,6 @@ func _swap() -> void:
 	rs.material_set_param(_sky, &"tower_atlas", rs.viewport_get_texture(front["viewport"]))
 	rs.material_set_param(_sky, &"towering_carried", front["carried"])
 	_strip = -1
-
-
-static func _make_atlas() -> Dictionary:
-	var atlas := _Pass.make(SIZE, _AtlasShader)
-	var rs := RenderingServer
-	rs.viewport_set_transparent_background(atlas["viewport"], true)
-	# Each draw is one strip: the rest stays as the last draws left it.
-	rs.viewport_set_clear_mode(atlas["viewport"], RenderingServer.VIEWPORT_CLEAR_NEVER)
-	rs.viewport_set_update_mode(atlas["viewport"], RenderingServer.VIEWPORT_UPDATE_DISABLED)
-	return atlas
 
 
 static func _changed(a: Array, b: Array) -> bool:

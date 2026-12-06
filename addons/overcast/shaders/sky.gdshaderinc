@@ -171,7 +171,6 @@ const vec4 CLOUD_REACH = vec4(1.0, 0.3, 0.09, 0.027);
 const float CLOUD_REACH_LAST = 0.0081;
 const vec4 CLOUD_OCTAVE = vec4(1.0, 0.5, 0.25, 0.125);
 const float CLOUD_OCTAVE_LAST = 0.0625;
-const float CLOUD_OCTAVE_SUM = 1.9375;
 
 // The droplets' phase function, x4π, its asymmetry scaled by `s` for an octave.
 float cloud_phase(float c, float s) {
@@ -197,8 +196,14 @@ float cloud_scatter(float od, vec4 phases, float last) {
 
 // As cloud_scatter, for light that comes from all round (the sky, the ground): 1 at the surface.
 float cloud_diffuse(float od) {
-	return (dot(CLOUD_OCTAVE, exp(-od * CLOUD_REACH)) + CLOUD_OCTAVE_LAST * exp(-od * CLOUD_REACH_LAST))
-		/ CLOUD_OCTAVE_SUM;
+	return cloud_scatter(od, CLOUD_OCTAVE, CLOUD_OCTAVE_LAST)
+		/ (dot(CLOUD_OCTAVE, vec4(1.0)) + CLOUD_OCTAVE_LAST);
+}
+
+// The sky's light into cloud: down through `od_up` of it from the top, and, near the face the eye
+// came in by `od_here` deep, from the sky beyond that face.
+float cloud_sky_in(float od_up, float od_here) {
+	return max(cloud_diffuse(od_up), 0.5 * cloud_diffuse(od_here));
 }
 
 // The light's ways in cross the cloud at its true depth, a fair cumulus twenty to sixty optical
@@ -221,9 +226,9 @@ const int FINE = 4;
 // Ray-march the slab along eye_dir, from `t0` metres out where it meets the shell at noise point
 // `cp` (cloud_distance, cloud_layer + wind). Lit by `sun_col` from `sun`, `sky_col` from above
 // and `ground_col` from below. rgb is the light the cloud sends us, alpha how much of the sky
-// behind it the cloud hides; `body` comes back as the mean density it was hidden by.
+// behind it the cloud hides.
 vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_col, vec3 sky_col,
-		vec3 ground_col, vec2 frag, out float body) {
+		vec3 ground_col, vec2 frag) {
 	float t1 = min(cloud_distance_to(cam, eye_dir, CLOUD_HEIGHT + CLOUD_THICK), t0 + MARCH_MAX);
 	// Overhead the slab is short; toward the horizon a ray crosses a long way of it.
 	int steps = clamp(int((t1 - t0) / MARCH_STEP), MARCH_STEPS_MIN, MARCH_STEPS_MAX);
@@ -239,7 +244,6 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 	vec3 p0 = cam + eye_dir * t0;
 	vec3 scattered = vec3(0.0);
 	float trans = 1.0;
-	float weight = 0.0;
 	float od_eye = 0.0;
 	// Long strides where the weather map holds no cloud, short ones where it does, until a long
 	// one's worth is clear again. One long step through a sunlit edge is all but opaque, so which
@@ -270,8 +274,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 		if (clear_run >= FINE) {
 			stride = dt;
 		}
-		float crease = 0.0;
-		float d = weather > 0.0 ? cloud_volume_density(p, cam, wind, fair, weather, crease) : 0.0;
+		float d = weather > 0.0 ? cloud_volume_density(p, cam, wind, fair, weather) : 0.0;
 		if (d <= 0.0) {
 			t += stride;
 			continue;
@@ -297,15 +300,13 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 			+ cloud_volume_bulk(p + vec3(0.0, above * 0.7, 0.0), cam, wind, fair, weather)) * above * 0.5;
 		float od_down = cloud_volume_bulk(p - vec3(0.0, below * 0.5, 0.0), cam, wind, fair, weather) * below;
 		float k = EXTINCTION * CLOUD_LIGHT_DEPTH;
-		// Near the face the eye came in by, the sky beyond that face lights it too.
-		float od_here = od_eye + 0.5 * d * EXTINCTION * stride;
-		float sky_in = max(cloud_diffuse(od_up * k), 0.5 * cloud_diffuse(od_here * CLOUD_LIGHT_DEPTH));
+		float step_od = d * EXTINCTION * stride;
+		float sky_in = cloud_sky_in(od_up * k, (od_eye + 0.5 * step_od) * CLOUD_LIGHT_DEPTH);
 		vec3 radiance = sun_col * (CLOUD_SUN * cloud_scatter(od * k, phases, last_phase))
 			+ sky_col * sky_in + ground_col * cloud_diffuse(od_down * k);
-		float absorbed = 1.0 - exp(-d * EXTINCTION * stride);
-		od_eye += d * EXTINCTION * stride;
+		float absorbed = 1.0 - exp(-step_od);
+		od_eye += step_od;
 		scattered += trans * radiance * absorbed;
-		weight += trans * absorbed * d;
 		trans *= 1.0 - absorbed;
 		if (trans < 0.02) {
 			break;
@@ -313,7 +314,6 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 		t += stride;
 	}
 	float alpha = 1.0 - trans;
-	body = weight / max(alpha, 1e-4);
 	return vec4(scattered / max(alpha, 1e-4), alpha);
 }
 
@@ -695,17 +695,18 @@ vec3 overcast_air(vec3 eye_dir, out OvercastLight L) {
 
 #include "res://addons/overcast/shaders/towers.gdshaderinc"
 
-// The light the cloud `dist` along eye_dir takes from the sun, and the shade it is left in.
+// The light the cloud `dist` along eye_dir takes from the sun, and the shade it is left in; `far`
+// how far toward the horizon it is, `sunset` how much a low sun colours it.
 void overcast_cloud_colours(vec3 eye_dir, vec3 cam, float dist, OvercastLight L, out vec3 lit_col,
-		out vec3 shadow_col) {
+		out vec3 shadow_col, out float far, out float sunset) {
 	shadow_col = overcast_skylit(L.ambient) * 0.9;
 	// Sunrise and sunset light the clouds in their full colour, and do for a while after the
 	// sun is gone from the ground.
 	lit_col = overcast_cloud_lit(L.cloud_col, L.sun_col, atmosphere_cloud_light);
-	float far = smoothstep(1.5 * CLOUD_HEIGHT, cloud_horizon(cam), dist);
+	far = smoothstep(1.5 * CLOUD_HEIGHT, cloud_horizon(cam), dist);
 	// A low sun's light reaches the cloud toward it first, still gold, and the cloud far the other
 	// way last, through more air: pink and dimmer.
-	float sunset = (1.0 - smoothstep(0.0, 0.3, atmosphere_sun.y)) * (1.0 - night_amount) * atmosphere;
+	sunset = (1.0 - smoothstep(0.0, 0.3, atmosphere_sun.y)) * (1.0 - night_amount) * atmosphere;
 	float along = L.sun_bearing * far;
 	lit_col *= mix(vec3(1.0), along > 0.0 ? vec3(1.15, 1.05, 0.8) : vec3(0.85, 0.62, 0.74), abs(along) * sunset);
 	// What a low sun leaves in shade is its own light gone deep, rose rather than grey.
@@ -714,16 +715,18 @@ void overcast_cloud_colours(vec3 eye_dir, vec3 cam, float dist, OvercastLight L,
 
 // The volumetric clouds along eye_dir from cam, marched: their light, and in alpha how much of
 // the sky they hide.
-vec4 overcast_volume_clouds(vec3 eye_dir, vec3 cam, vec2 frag, OvercastLight L, out float body) {
+vec4 overcast_volume_clouds(vec3 eye_dir, vec3 cam, vec2 frag, OvercastLight L) {
 	float dist = cloud_distance(cam, eye_dir);
 	vec2 cp = cloud_layer(cam, eye_dir, dist) + cloud_wind();
 	vec3 lit_col;
 	vec3 shadow_col;
-	overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col);
+	float far;
+	float sunset;
+	overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col, far, sunset);
 	// The ground under the clouds, lit by the sun where they let it through and by the sky,
 	// lights their bases; ground_color stands for how much of that it gives back.
 	vec3 ground_lit = ground_color * (lit_col * max(L.sun.y, 0.0) * (1.0 - 0.7 * overcast_cover) + L.ambient);
-	return cloud_march(cam, eye_dir, dist, cp, L.sun, lit_col, L.ambient, ground_lit, frag, body);
+	return cloud_march(cam, eye_dir, dist, cp, L.sun, lit_col, L.ambient, ground_lit, frag);
 }
 
 // The dome is a panorama, a column per bearing and a row per elevation from CLOUD_DOME_BELOW
@@ -846,7 +849,6 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	vec3 sun = L.sun;
 	float up = eye_dir.y;
 	vec2 flat_eye = L.flat_eye;
-	float sun_bearing = L.sun_bearing;
 	float sun_side = L.sun_side;
 	vec3 zen = L.zen;
 	vec3 hor = L.hor;
@@ -893,9 +895,9 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		float toward = clamp(dot(eye_dir, sun) * 0.5 + 0.5, 0.0, 1.0);
 		vec3 lit_col;
 		vec3 shadow_col;
-		overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col);
-		float far = smoothstep(1.5 * CLOUD_HEIGHT, cloud_horizon(cam), dist);
-		float sunset = (1.0 - smoothstep(0.0, 0.3, atmosphere_sun.y)) * (1.0 - night_amount) * atmosphere;
+		float far;
+		float sunset;
+		overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col, far, sunset);
 
 		// Each path gives the tail what it uses: the cloud's colour and cover, its body for a storm
 		// deck's mottling, how lit it is, and how much silver lining it still needs.
@@ -904,20 +906,15 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		float shade;
 		float rim;
 		if (overcast_volumetric > 0.5) {
-			float body = 0.6;
 			vec4 v = vec4(0.0);
-			bool dome = cloud_dome_on > 0.5;
 			if (up > -0.02) {   // below the horizon it would be marched and thrown away
-				v = dome ? overcast_cloud_dome(eye_dir, cam) : overcast_volume_clouds(eye_dir, cam, frag, L, body);
+				v = cloud_dome_on > 0.5 ? overcast_cloud_dome(eye_dir, cam) : overcast_volume_clouds(eye_dir, cam, frag, L);
 			}
 			lit = v.rgb;
 			cover = v.a * smoothstep(-0.02, 0.06, up);
-			storm_body = clamp(0.72 + 0.42 * body, 0.4, 1.3);
-			if (storm > 0.0 && v.a > 0.0) {
-				// A closed deck is all but one density to the march: its bellies come from the
-				// flat layer's pattern.
-				storm_body = mix(storm_body, storm_body_of(cloud_density(cp)), dome ? 1.0 : 0.75 * storm);
-			}
+			// A closed deck is all but one density to the march: its bellies come from the flat
+			// layer's pattern.
+			storm_body = storm > 0.0 && v.a > 0.0 ? storm_body_of(cloud_density(cp)) : 1.0;
 			shade = clamp(dot(lit, OVERCAST_LUMA) / max(dot(lit_col, OVERCAST_LUMA), 1e-3), 0.0, 1.0);
 			rim = 0.0;   // the march's phase lights thin edges itself
 		} else {

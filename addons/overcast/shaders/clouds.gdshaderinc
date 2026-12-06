@@ -297,10 +297,8 @@ float cloud_volume_bulk(vec3 p, vec3 viewer, vec3 wind, float fair, float weathe
 }
 
 // Cloud density at world point p as the eye meets it, 0 to 1: cloud_volume_bulk with its edges
-// eroded, and what is left twice as dense. `crease` comes back as how deep between billows p is,
-// 0 to 1.
-float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float weather, out float crease) {
-	crease = 0.0;
+// eroded, and what is left twice as dense.
+float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float weather) {
 	float d = cloud_volume_bulk(p, viewer, wind, fair, weather);
 	if (d <= 0.0) {
 		return 0.0;
@@ -308,7 +306,6 @@ float cloud_volume_density(vec3 p, vec3 viewer, vec3 wind, float fair, float wea
 	float e = texture(overcast_volume, (p + wind * 1.3) / DETAIL_TILE).g;
 	// Wispy at the base, billowed higher up.
 	e = mix(1.0 - e, e, clamp(cloud_height_frac(p, viewer) * 4.0, 0.0, 1.0));
-	crease = smoothstep(0.45, 0.9, e);
 	return clamp(2.0 * (d - e * 0.5) / (1.0 - e * 0.5), 0.0, 1.0);
 }
 
