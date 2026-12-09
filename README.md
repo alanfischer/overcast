@@ -1,6 +1,6 @@
 # Overcast
 
-[![tests](https://github.com/alanfischer/overcast-godot/actions/workflows/tests.yml/badge.svg)](https://github.com/alanfischer/overcast-godot/actions/workflows/tests.yml)
+[![tests](https://github.com/alanfischer/overcast/actions/workflows/tests.yml/badge.svg)](https://github.com/alanfischer/overcast/actions/workflows/tests.yml)
 
 Sky, clouds and weather for Godot 4.7 and later. The weather shows up in the world under the sky
 too: cloud shadows drift across the ground, rain and snow stay out from under roofs, the ground gets wet or
@@ -12,7 +12,7 @@ renderer, including Compatibility and Mobile.
 ![Snow: flakes, a pale sky, and snow lying everywhere but under the roofs](docs/snow.png)
 ![Just after sunset, the sky lit by the air: clouds still catching the sun](docs/sunset.png)
 
-**[Try it in your browser](https://alan.fish/overcast-godot/):** click anywhere on the
+**[Try it in your browser](https://alan.fish/overcast/):** click anywhere on the
 map and see the sky there now (or at any time you pick), with the clouds from Open-Meteo's forecast and NASA's
 satellite. Drag the sky or the white dot on the map to look around. The page is `web/`, exported by
 `.github/workflows/pages.yml`.
