@@ -15,7 +15,7 @@ dest_files=["res://.godot/imported/rough_wood_nor_gl_1k.jpg-90d27c2ea572c8f188c9
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

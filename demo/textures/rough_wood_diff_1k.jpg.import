@@ -15,7 +15,7 @@ dest_files=["res://.godot/imported/rough_wood_diff_1k.jpg-202f1f211c0a672dab346c
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
