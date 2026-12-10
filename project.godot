@@ -17,6 +17,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 config/name="overcast"
 run/main_scene="res://demo/demo.tscn"
 run/main_scene.web="res://web/viewer.tscn"
+config/icon="res://icon.svg"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [autoload]
