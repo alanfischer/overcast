@@ -19,6 +19,9 @@ var _notes := {}
 var _page: JavaScriptObject
 var _callbacks := []  # the page's handles on us live as long as these
 var _since := 0.0
+var _touches := {}  # finger index: where it is
+var _pinch := 0.0  # the fingers' span at the last touch event
+var _pinching := false
 
 
 func _ready() -> void:
@@ -114,6 +117,38 @@ func _process(delta: float) -> void:
 		return
 	_since = 0.0
 	_page.overcastStatus(JSON.stringify(_status()))
+
+
+## Two fingers on a touch screen zoom: the browser sends no magnify gesture, only the touches, so the
+## pinch is read from how far apart they are. While one is under way, and until every finger is
+## lifted, the first finger's drag does not turn the view.
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_touches[event.index] = event.position
+		else:
+			_touches.erase(event.index)
+		_pinch = _span()
+		if _touches.size() >= 2:
+			_pinching = true
+		elif _touches.is_empty():
+			_pinching = false
+	elif event is InputEventScreenDrag and _touches.has(event.index):
+		_touches[event.index] = event.position
+		var span := _span()
+		if _pinch > 0.0 and span > 0.0:
+			demo.camera.fov = clampf(demo.camera.fov * _pinch / span, 5.0, 120.0)
+		_pinch = span
+	elif event is InputEventMouseMotion and _pinching:
+		get_viewport().set_input_as_handled()
+
+
+## How far apart the first two fingers are, or 0 with fewer down.
+func _span() -> float:
+	if _touches.size() < 2:
+		return 0.0
+	var at: Array = _touches.values()
+	return (at[0] as Vector2).distance_to(at[1])
 
 
 func _unhandled_input(event: InputEvent) -> void:
