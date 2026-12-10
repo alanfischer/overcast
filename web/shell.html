@@ -46,9 +46,10 @@ label.check input{width:18px;height:18px;margin-top:2px;accent-color:var(--accen
 .aim{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 0 6px #0008;cursor:grab}
 @media(max-width:760px){
 	#app{display:block;height:auto}
-	#sky{height:56vh}
+	/* Sized by the screen Safari's bars leave (svh), so the panel's first row shows under them. */
+	#sky{height:50vh;height:50svh}
 	#side{border-left:0}
-	#map{flex:none;height:34vh}
+	#map{flex:none;min-height:0;height:26vh;height:26svh}
 	#panel{overflow:visible}
 }
 #follow{position:absolute;right:12px;bottom:12px}
@@ -445,7 +446,11 @@ for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, (
 });
 
 // ---- start ----
-const fromHash = location.hash.slice(1).split(',').map(Number);
+// The page writes where it stands into its own address, so a reload, a restored tab or a home-screen
+// icon comes back to an address naming the place this browser last stood. That is no link from
+// anyone: it opens where the phone is, as a bare address does. A link to somewhere else stands there.
+let fromHash = location.hash.slice(1).split(',').map(Number);
+if (fromHash.length >= 2 && saved.lat != null && Math.abs(fromHash[0] - saved.lat) < 1e-4 && Math.abs(fromHash[1] - saved.lon) < 1e-4) fromHash = [];
 if (fromHash.length >= 2 && fromHash.every(Number.isFinite)) {
 	if (fromHash.length > 2) { st.bearing = fromHash[2]; aiming = false; }
 	standAt(fromHash[0], fromHash[1], true);
