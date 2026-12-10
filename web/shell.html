@@ -51,6 +51,9 @@ label.check input{width:18px;height:18px;margin-top:2px;accent-color:var(--accen
 	#map{flex:none;height:34vh}
 	#panel{overflow:visible}
 }
+#follow{position:absolute;right:12px;bottom:12px}
+#follow[aria-pressed=false]{background:#0d1420d0}
+#follow:not([hidden])~#hint{bottom:60px}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
 </style>
 $GODOT_HEAD_INCLUDE
@@ -60,6 +63,7 @@ $GODOT_HEAD_INCLUDE
 	<section id="sky">
 		<canvas id="canvas" tabindex="0"></canvas>
 		<div id="hud"><span id="hud-look"></span><span id="hud-time" class="read"></span></div>
+		<button id="follow" aria-pressed="false" hidden>Point at the sky</button>
 		<div id="hint">Click the map to stand somewhere</div>
 		<div id="status"><span id="status-text">Loading the sky…</span><progress id="status-progress"></progress></div>
 	</section>
@@ -218,7 +222,7 @@ function drawAim() {
 	wedge.setLatLngs(pts);
 	if (!aim.dragging_) aim.setLatLng(at(st.bearing, AIM_PX));
 }
-aim.on('dragstart', () => { aim.dragging_ = true; });
+aim.on('dragstart', () => { aim.dragging_ = true; stopFollowing(); });
 aim.on('drag', (e) => {
 	const c = map.latLngToContainerPoint([st.lat, st.lon]), p = map.latLngToContainerPoint(e.target.getLatLng());
 	st.bearing = (Math.atan2(p.x - c.x, c.y - p.y) * 180 / Math.PI + 360) % 360;
@@ -264,6 +268,7 @@ $('locate').onclick = locate;
 $('compass').innerHTML = POINTS.map((p, i) => `<button data-b="${i * 45}">${p}</button>`).join('');
 $('compass').onclick = (e) => {
 	const b = e.target.closest('button'); if (!b) return;
+	stopFollowing();
 	st.bearing = +b.dataset.b; st.pitch = 15; send.look(); drawAim(); remember();
 };
 function lookAt(s) {
@@ -272,10 +277,12 @@ function lookAt(s) {
 }
 document.querySelectorAll('[data-at]').forEach((b) => b.onclick = () => {
 	const s = st.status; if (!s) return;
+	stopFollowing();
 	if (b.dataset.at === 'up') { st.pitch = 80; send.look(); remember(); }
 	else lookAt(s[b.dataset.at]);
 });
 $('planet').onchange = () => {
+	if ($('planet').value) stopFollowing();
 	lookAt(st.status?.bodies.find((x) => x.name === $('planet').value));
 	$('planet').value = '';
 };
@@ -338,6 +345,105 @@ const fit = new ResizeObserver(() => {
 });
 fit.observe(canvas);
 
+// ---- following the phone ----
+// Where the back of the phone points, from its compass and tilt, so the sky on the screen is the
+// sky behind it. The readings are the phone's rotation (W3C device orientation: alpha about the
+// vertical from north, then beta and gamma); the horizon is kept level.
+const DEG = Math.PI / 180;
+function pointing(alpha, beta, gamma, screenAngle) {
+	const ca = Math.cos(alpha * DEG), sa = Math.sin(alpha * DEG), cb = Math.cos(beta * DEG), sb = Math.sin(beta * DEG);
+	const cg = Math.cos(gamma * DEG), sg = Math.sin(gamma * DEG);
+	// The phone's own axes in east, north, up: x to the right of the screen held upright, y up
+	// it, z out of it towards the face. The camera looks down -z.
+	const x = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg];
+	const y = [-sa * cb, ca * cb, sb];
+	const z = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+	const ss = Math.sin(screenAngle * DEG), cs = Math.cos(screenAngle * DEG);
+	const up = [0, 1, 2].map((i) => ss * x[i] + cs * y[i]);  // up the screen as it is turned
+	const pitch = Math.asin(Math.max(-1, Math.min(1, -z[2])));
+	// Looking near straight up or down, where the view's own heading is lost, the way the top of
+	// the screen leans gives it; the two blend without a seam.
+	const k = Math.sin(pitch);
+	const e = -z[0] - k * up[0], n = -z[1] - k * up[1];
+	return { bearing: (Math.atan2(e, n) / DEG + 360) % 360, pitch: pitch / DEG };
+}
+
+const follow = { on: false, have: false, auto: false, c: 0, s: 1, pitch: 0, drawn: false, waiting: 0 };
+const followBtn = $('follow');
+const turnEvent = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+let listening = false;
+// Notes about the compass go in the hint, and only those are taken out of it again.
+function hint(text) { const h = $('hint'); h.textContent = text; h.style.opacity = 1; h.dataset.compass = '1'; }
+function unhint() { const h = $('hint'); if (h.dataset.compass) { h.style.opacity = 0; delete h.dataset.compass; } }
+
+function onTurn(e) {
+	let alpha = e.alpha;
+	if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) alpha = 360 - e.webkitCompassHeading;
+	else if (e.type === 'deviceorientation' && !e.absolute) return;  // turned from wherever it started, not from north
+	if (alpha == null || e.beta == null || e.gamma == null) return;
+	follow.heard = true;
+	if (follow.auto) { follow.auto = false; setFollow(true); }
+	if (!follow.on) return;
+	const p = pointing(alpha, e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0);
+	// Smoothed, the bearing as a direction so it does not swing the long way past north.
+	const t = follow.have ? 0.2 : 1;
+	follow.c += (Math.cos(p.bearing * DEG) - follow.c) * t;
+	follow.s += (Math.sin(p.bearing * DEG) - follow.s) * t;
+	follow.pitch += (p.pitch - follow.pitch) * t;
+	if (!follow.have) { follow.have = true; unhint(); }
+	const unsure = typeof e.webkitCompassAccuracy === 'number' && (e.webkitCompassAccuracy < 0 || e.webkitCompassAccuracy > 25);
+	if (unsure !== follow.unsure) { follow.unsure = unsure; unsure ? hint('The compass is unsure: wave the phone in a figure eight') : unhint(); }
+	st.bearing = (Math.atan2(follow.s, follow.c) / DEG + 360) % 360;
+	st.pitch = Math.max(-80, Math.min(80, follow.pitch));  // as far as the sky's camera tilts
+	send.look(); showLook();
+	if (!follow.drawn) { follow.drawn = true; requestAnimationFrame(() => { follow.drawn = false; drawAim(); }); }
+}
+function listen() {
+	if (!listening) { listening = true; window.addEventListener(turnEvent, onTurn); }
+}
+function setFollow(on) {
+	follow.on = on; follow.have = false; follow.unsure = false;
+	followBtn.setAttribute('aria-pressed', String(on));
+	followBtn.textContent = on ? 'Following the phone' : 'Point at the sky';
+	clearTimeout(follow.waiting);
+	if (on) {
+		aiming = false;
+		follow.waiting = setTimeout(() => {
+			if (follow.on && !follow.have) { setFollow(false); hint('This phone gives no compass reading'); }
+		}, 3000);
+	} else {
+		unhint();
+		remember();
+	}
+}
+function stopFollowing() { follow.auto = false; if (follow.on) setFollow(false); }
+followBtn.onclick = async () => {
+	if (follow.on) return stopFollowing();
+	// iOS hands out the readings only once asked, and asking takes a tap.
+	if (typeof DeviceOrientationEvent.requestPermission === 'function' && !follow.heard) {
+		let answer = 'denied';
+		try { answer = await DeviceOrientationEvent.requestPermission(); } catch {}
+		if (answer !== 'granted') { followBtn.textContent = 'Motion access refused'; return; }
+	}
+	listen();
+	setFollow(true);
+};
+// Dragging the sky with one finger takes the view back from the phone; a pinch only zooms.
+const fingers = new Map();
+let pinched = false;
+canvas.addEventListener('pointerdown', (e) => {
+	fingers.set(e.pointerId, [e.clientX, e.clientY]);
+	if (fingers.size > 1) pinched = true;
+});
+canvas.addEventListener('pointermove', (e) => {
+	const at = fingers.get(e.pointerId);
+	if (at && !pinched && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) stopFollowing();
+});
+for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, (e) => {
+	fingers.delete(e.pointerId);
+	if (!fingers.size) pinched = false;
+});
+
 // ---- start ----
 const fromHash = location.hash.slice(1).split(',').map(Number);
 if (fromHash.length >= 2 && fromHash.every(Number.isFinite)) {
@@ -348,6 +454,13 @@ if (fromHash.length >= 2 && fromHash.every(Number.isFinite)) {
 	locate();
 }
 showLook();
+// A phone or tablet follows where it points from its first reading, unless a link named a bearing
+// to look at. Android gives readings straight away; iOS only once the button is tapped.
+if ('DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches) {
+	followBtn.hidden = false;
+	follow.auto = !(fromHash.length > 2);
+	listen();
+}
 
 const engine = new Engine(GODOT_CONFIG);
 const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
