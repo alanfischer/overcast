@@ -214,5 +214,8 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-		_yaw -= event.relative.x * 0.004
-		_pitch = clampf(_pitch - event.relative.y * 0.004, -1.4, 1.4)
+		# Turned as far for a drag as the view is wide: zoomed in, the sky moves with the finger
+		# as it does at the usual 70 degrees, rather than leaping across the narrow view.
+		var turn := 0.004 * tan(deg_to_rad(camera.fov) * 0.5) / tan(deg_to_rad(35.0))
+		_yaw -= event.relative.x * turn
+		_pitch = clampf(_pitch - event.relative.y * turn, -1.4, 1.4)
