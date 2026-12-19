@@ -1069,9 +1069,9 @@ func set_wind(aloft: Vector3) -> void:
 ## Where the cloud really is round the place: `map` red how cloudy, green how high the tops are,
 ## blue how high a top must stand to be seen (both OvercastSatellite.COVER_TOP_KM at 1; 0 sees
 ## all the way down), alpha how sure, north up, centred on the scene's origin and `span` real
-## metres across. Where it is sure, a layer at a top's height takes its cloud and one with no top
-## near it is clear, if it is high enough for a top there to be seen; under a top, or too low, it
-## keeps its own. From here on it rides the wind, and a new one fades in over it. Null takes it
+## metres across. Where it is sure, a layer a top stands over takes its cloud, and one closed
+## over is a sheet; one with no top near it is clear, if it is high enough for a top there to be
+## seen; well under a top, or too low, it keeps its own. From here on it rides the wind, and a new one fades in over it. Null takes it
 ## away. OvercastSatellite lays NASA's.
 func set_cover_map(map: Texture2D, span: float) -> void:
 	_cover_map = map

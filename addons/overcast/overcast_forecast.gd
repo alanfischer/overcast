@@ -5,6 +5,9 @@ extends Node
 ## the hours. The sky must be placed (OvercastSky.placed); set its unix_time to the clock for the
 ## weather now.
 ##
+## Cloud is the mean of several weather models (`models`): one model alone can miss a whole deck
+## that the others have.
+##
 ## Off until `enabled`: turning it on sends the sky's latitude and longitude to Open-Meteo, so ask
 ## the player first. Open-Meteo is free without a key for non-commercial use only, and its data is
 ## CC BY 4.0: credit it ("Weather data by Open-Meteo.com").
@@ -40,6 +43,8 @@ const _SNOW_WATER := 10.0 / 7.0
 const _FOG := 300.0
 ## Metres the cloud base rises per degree between the air and its dew point.
 const _BASE_PER_DEGREE := 125.0
+## What the models are averaged for; the rest is the first model's.
+const _MODEL_MEAN := ["cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
 
 ## Fetch and follow the real weather. Sends the sky's place to Open-Meteo.
 @export var enabled := false
@@ -47,6 +52,10 @@ const _BASE_PER_DEGREE := 125.0
 @export var weather: OvercastWeather
 ## Open-Meteo's key, for commercial use: fetches then go to its customer servers.
 @export var api_key := ""
+## Open-Meteo's models whose cloud is averaged, the first giving everything else. Each model
+## counts as another call against Open-Meteo's daily allowance. The record further back has only
+## its own.
+@export var models := PackedStringArray(["best_match", "ecmwf_ifs025", "icon_seamless", "gem_seamless"])
 ## Seconds before the hours about the present are fetched again, as the forecast is remade.
 @export_range(60.0, 86400.0, 1.0, "or_greater", "suffix:s") var refresh := 1800.0
 
@@ -59,6 +68,7 @@ var _place := Vector2.INF
 var _fetched_at := -INF
 var _retry_at := -INF
 var _shown := Vector2(NAN, NAN)  # the moment and north the weather was last handed
+var _asked_models := PackedStringArray()  # the models of the fetch under way
 
 
 func _ready() -> void:
@@ -123,6 +133,9 @@ func _fetch(t: float, place: Vector2, now: float) -> void:
 		host, place.x, place.y, _HOURLY,
 		Time.get_date_string_from_unix_time(int(t - 86400.0)),
 		Time.get_date_string_from_unix_time(int(t + 86400.0))]
+	_asked_models = PackedStringArray() if archive else models
+	if not _asked_models.is_empty():
+		url += "&models=" + ",".join(_asked_models)
 	if not api_key.is_empty():
 		url += "&apikey=" + api_key.uri_encode()
 	if _http.request(url, ["User-Agent: overcast-godot"]) == OK:
@@ -139,7 +152,7 @@ func _on_response(result: int, code: int, _headers: PackedStringArray, body: Pac
 		var reason: String = json.get("reason", "") if json is Dictionary else ""
 		_failed("HTTP %d %s" % [code, reason] if result == HTTPRequest.RESULT_SUCCESS else "request failed (%d)" % result)
 		return
-	var parsed := parse(json["hourly"])
+	var parsed := parse(json["hourly"], _asked_models)
 	times = parsed[0]
 	hours = parsed[1]
 	_shown = Vector2(NAN, NAN)
@@ -169,21 +182,40 @@ static func turned(c: OvercastConditions, north: float) -> OvercastConditions:
 	return out
 
 
-## Open-Meteo's `hourly` block as [times, conditions].
-static func parse(hourly: Dictionary) -> Array:
+## Open-Meteo's `hourly` block as [times, conditions]. With more than one of `models` asked
+## for, each column carries its model's name, and the cloud is their mean.
+static func parse(hourly: Dictionary, asked := PackedStringArray()) -> Array:
 	var ts := PackedFloat64Array()
 	var cs: Array[OvercastConditions] = []
 	var at: Array = hourly.get("time", [])
+	var several := asked.size() > 1
 	for i in at.size():
-		var v := {}
-		for key in hourly:
-			var column = hourly[key]
-			v[key] = column[i] if column is Array and i < column.size() else null
-		if v["temperature_2m"] == null or v["cloud_cover_low"] == null:
+		var v := _hour(hourly, i, "_" + asked[0] if several else "")
+		if several:
+			for key in _MODEL_MEAN:
+				var sum := 0.0
+				var n := 0
+				for m in asked:
+					var x = _hour(hourly, i, "_" + m).get(key)
+					if x != null:
+						sum += float(x)
+						n += 1
+				v[key] = sum / n if n > 0 else null
+		if v.get("temperature_2m") == null or v.get("cloud_cover_low") == null:
 			continue  # an hour not yet in the record
 		ts.append(at[i])
 		cs.append(conditions_of(v))
 	return [ts, cs]
+
+
+## Hour `i` of the columns ending in `suffix` (all of them for ""), by Open-Meteo's own names.
+static func _hour(hourly: Dictionary, i: int, suffix: String) -> Dictionary:
+	var v := {}
+	for key: String in hourly:
+		if suffix.is_empty() or key.ends_with(suffix):
+			var column = hourly[key]
+			v[key.trim_suffix(suffix)] = column[i] if column is Array and i < column.size() else null
+	return v
 
 
 ## One hour of Open-Meteo's values (by its names; any may be null) as conditions, north -Z.

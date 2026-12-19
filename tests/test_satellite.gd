@@ -70,7 +70,7 @@ func test_clear_says_nothing_of_a_deck_too_low_to_see() -> void:
 	var cover := Satellite.cover_from(frame, map, 4.0)
 	assert_eq(cover.get_pixel(3, 3).r, 0.0, "the deck is as warm as clear ground, so it reads clear")
 	var seen := cover.get_pixel(3, 3).b * Satellite.COVER_TOP_KM
-	assert_almost_eq(seen, 20.0 / 6.5, 0.1, "a top must reach 16 C under the clear, by the lapse rate")
+	assert_almost_eq(seen, 18.0 / 6.5, 0.1, "a top must reach 10 C under the coldest clear night, by the lapse rate")
 	assert_gt(seen - Satellite.COVER_SEEN_KM, 1.5,
 		"so a low layer at 1.5 km is under what it can see, and keeps the forecast's cloud")
 	assert_lt(seen, 4.0, "while a mid layer at 4 km is clear where it is")
@@ -78,8 +78,28 @@ func test_clear_says_nothing_of_a_deck_too_low_to_see() -> void:
 	assert_eq(cover.get_pixel(0, 0).a, 0.0, "which still has no say")
 	frame.fill(Color8(100, 100, 100))
 	var night := Satellite.cover_from(frame, map, 28.0)
-	assert_almost_eq(night.get_pixel(3, 3).b * Satellite.COVER_TOP_KM, 24.0 / 6.5, 0.1,
-		"ground well under the air: a top must stand higher still")
+	assert_almost_eq(night.get_pixel(3, 3).b * Satellite.COVER_TOP_KM, 18.0 / 6.5, 0.1,
+		"ground well under the air: no higher than the coldest clear night asks")
+	frame.fill(Color8(100, 100, 100))
+	assert_almost_eq(Satellite.cover_from(frame, map, 20.0).get_pixel(3, 3).b * Satellite.COVER_TOP_KM,
+		16.0 / 6.5, 0.1, "clear ground as warm as the air: 16 C under it")
+
+
+func test_a_deck_over_the_whole_frame_is_cloud() -> void:
+	var map := Satellite.parse_colormap(XML)
+	var frame := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	# This morning over Spearfish: a deck's -18 C top over every pixel, under 1.7 C air.
+	frame.fill(Color8(195, 195, 195))
+	var cover := Satellite.cover_from(frame, map, 1.7)
+	assert_almost_eq(cover.get_pixel(3, 3).r, 1.0, 0.01,
+		"colder than any clear ground under the air could be: cloud, with nothing clear to go by")
+	assert_almost_eq(cover.get_pixel(3, 3).g * Satellite.COVER_TOP_KM, 19.7 / 6.5, 0.1, "topped near 3 km")
+	# A still clear night: the ground 8 C under the air, and higher ground a little colder still.
+	frame.fill(Color8(140, 140, 140))
+	frame.set_pixel(0, 0, Color8(147, 147, 147))
+	var hills := Satellite.cover_from(frame, map, 12.0)
+	assert_eq(hills.get_pixel(3, 3).r, 0.0, "the ground clear")
+	assert_eq(hills.get_pixel(0, 0).r, 0.0, "and the hills too")
 
 
 func test_frames_and_satellites() -> void:
