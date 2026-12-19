@@ -61,6 +61,30 @@ func test_an_hour_becomes_conditions() -> void:
 	assert_eq(storm.snow_share, 0.0, "and all of it rain")
 
 
+func test_the_models_cloud_is_their_mean() -> void:
+	# This morning over Spearfish as three of them had it: one clear, the others a deck.
+	var hourly := {
+		"time": [1797692400],
+		"temperature_2m_best_match": [1.7], "dew_point_2m_best_match": [-3.9],
+		"cloud_cover_low_best_match": [0], "cloud_cover_mid_best_match": [0], "cloud_cover_high_best_match": [2],
+		"temperature_2m_ecmwf_ifs025": [0.5],
+		"cloud_cover_low_ecmwf_ifs025": [28], "cloud_cover_mid_ecmwf_ifs025": [100], "cloud_cover_high_ecmwf_ifs025": [null],
+		"cloud_cover_low_icon_seamless": [44], "cloud_cover_mid_icon_seamless": [74], "cloud_cover_high_icon_seamless": [0],
+	}
+	var models := PackedStringArray(["best_match", "ecmwf_ifs025", "icon_seamless"])
+	var c: OvercastConditions = Forecast.parse(hourly, models)[1][0]
+	assert_almost_eq(c.low_cover, 0.24, 1e-6, "low cloud, the mean of the three")
+	assert_almost_eq(c.mid_cover, 0.58, 1e-6, "the deck one model missed")
+	assert_almost_eq(c.high_cover, 0.01, 1e-6, "a model with none for an hour is left out of it")
+	assert_almost_eq(c.temperature, 1.7, 1e-6, "everything else the first model's")
+	assert_almost_eq(c.low_base, 5.6 * 125.0, 1e-3, "its base too")
+	hourly["temperature_2m_best_match"] = [null]
+	assert_eq(Forecast.parse(hourly, models)[0].size(), 0, "an hour the first has not got is not yet in")
+	assert_eq(Forecast.parse(_hourly(), PackedStringArray(["best_match"]))[0].size(), 2,
+		"one model asked for: its columns carry no name")
+	assert_true(_keep(Forecast.new()).models.size() > 1, "several by default")
+
+
 func test_the_worlds_north_turns_the_wind() -> void:
 	var c := Forecast.conditions_of({"wind_speed_10m": 5.0, "wind_direction_10m": 180.0})
 	var turned := Forecast.turned(c, 90.0)
