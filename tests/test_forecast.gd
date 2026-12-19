@@ -85,6 +85,21 @@ func test_the_models_cloud_is_their_mean() -> void:
 	assert_true(_keep(Forecast.new()).models.size() > 1, "several by default")
 
 
+func test_low_and_middle_cloud_that_cover_the_sky_between_them_are_a_deck() -> void:
+	var c := Forecast.conditions_of({"temperature_2m": 5.5, "dew_point_2m": -1.4,
+		"cloud_cover_low": 47.0, "cloud_cover_mid": 73.0, "cloud_cover_high": 20.0})
+	assert_almost_eq(c.low_cover, 0.81, 0.01, "the low layer takes most of what the two cover")
+	assert_gt(c.low_sheet, 0.85, "spread flat")
+	assert_gt(c.mid_sheet, 0.85, "and the middle one too")
+	var partly := Forecast.conditions_of({"temperature_2m": 10.0, "dew_point_2m": 2.0,
+		"cloud_cover_low": 40.0, "cloud_cover_mid": 30.0, "cloud_cover_high": 60.0})
+	assert_almost_eq(partly.low_cover, 0.4, 1e-6, "partly cloudy keeps its own cover")
+	assert_eq(partly.low_sheet, 0.0, "and its heaps")
+	var showers := Forecast.conditions_of({"temperature_2m": 10.0, "dew_point_2m": 6.0,
+		"weather_code": 81.0, "cloud_cover_low": 60.0, "cloud_cover_mid": 70.0})
+	assert_lt(showers.low_sheet, 0.5, "showers stay heaped")
+
+
 func test_the_worlds_north_turns_the_wind() -> void:
 	var c := Forecast.conditions_of({"wind_speed_10m": 5.0, "wind_direction_10m": 180.0})
 	var turned := Forecast.turned(c, 90.0)
