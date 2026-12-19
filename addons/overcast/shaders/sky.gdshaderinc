@@ -241,6 +241,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 	float swing = cloud_swing(cp);
 	float lift = cloud_map_lift(amount);
 	float sheet = cloud_low_sheet(amount);
+	float closed = cloud_map_closed(amount, overcast_cover);
 	vec3 wind = cloud_volume_wind();
 	float fair = cloud_fair();
 	vec2 cp_per_m = eye_dir.xz * (overcast_scale / CLOUD_HEIGHT);
@@ -264,7 +265,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 			break;
 		}
 		vec3 p = p0 + eye_dir * t;
-		float weather = cloud_weather(cp + cp_per_m * t, swing, lift, sheet);
+		float weather = cloud_weather(cp + cp_per_m * t, swing, lift, sheet, closed);
 		if (weather > 0.0 && stride == dt) {
 			stride = fine;
 			clear_run = 0;
@@ -290,7 +291,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 		float lt = 0.0;
 		for (int j = 0; j < LIGHT_STEPS; j++) {
 			vec3 lp = p + sun * (lt + ls * 0.5);
-			float lw = cloud_weather(cp + (lp.xz - p0.xz) * (overcast_scale / CLOUD_HEIGHT), swing, lift, sheet);
+			float lw = cloud_weather(cp + (lp.xz - p0.xz) * (overcast_scale / CLOUD_HEIGHT), swing, lift, sheet, closed);
 			od += cloud_volume_bulk(lp, cam, wind, fair, lw) * ls;
 			lt += ls;
 			ls *= 2.0;
@@ -937,6 +938,8 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			float spread = overcast_softness + far * 0.35;
 			cover = smoothstep(edge - spread * 0.6 - far * 0.15, edge + spread * 1.2, n);
 			cover = mix(cover, 1.0 - (1.0 - cover) * (1.0 - cover), far * 0.6);
+			// A deck a cover map closes is closed, wherever the noise would thin it.
+			cover = max(cover, cloud_map_closed(cloud_low_amount(cp), overcast_cover));
 			cover *= smoothstep(-0.01, 0.05, up);
 			// Light from the sun loses itself in the cloud it crosses on the way (Beer's law: two
 			// steps sunward through the layer) and in the cloud above us, so thick bases go grey.

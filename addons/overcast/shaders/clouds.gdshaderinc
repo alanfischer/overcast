@@ -311,14 +311,15 @@ float cloud_coverage(float n, float amount) {
 	return smoothstep(edge - overcast_softness * 0.6, edge + overcast_softness * 1.2, n);
 }
 
-// The volumetric clouds' weather map: how much cloud stands over noise point cp, 0 to 1, with
-// the swing, the cover map's lift and the spread (cloud_swing, cloud_map_lift, cloud_low_sheet)
-// taken once for the ray. Smooth and broad, as the 3D noise carves the clouds themselves out of
-// it.
-float cloud_weather(vec2 cp, float swing, float lift, float sheet) {
+// The volumetric clouds' weather map: how much cloud stands over noise point cp, with the swing,
+// the cover map's lift and the spread (cloud_swing, cloud_map_lift, cloud_low_sheet) taken once
+// for the ray. Smooth and broad, as the 3D noise carves the clouds themselves out of it. 0 to 1,
+// and past 1 to 3 where a cover map closes the layer (`closed`, cloud_map_closed): so much that
+// the noise carves no hole in it.
+float cloud_weather(vec2 cp, float swing, float lift, float sheet, float closed) {
 	float n = cloud_spread_at(cp, cloud_tex2_sharp(cp * 0.45).r + swing, true, sheet) + lift;
 	float edge = mix(0.75, 0.25, overcast_cover);
-	return smoothstep(edge - 0.15, edge + 0.25, n);
+	return smoothstep(edge - 0.15, edge + 0.25, n) * (1.0 + 2.0 * closed);
 }
 
 // Volumetric clouds (OvercastClouds.set_volumetric): a slab CLOUD_THICK deep over the
@@ -388,7 +389,8 @@ float cloud_sunlight(vec3 p) {
 		vec2 qp = cloud_layer(p, overcast_sun_dir, dq) + cloud_wind();
 		float amount = cloud_low_amount(qp);
 		float d = cloud_volume_bulk(p + overcast_sun_dir * dq, p, cloud_volume_wind(), cloud_fair(),
-			cloud_weather(qp, cloud_swing(qp), cloud_map_lift(amount), cloud_low_sheet(amount)));
+			cloud_weather(qp, cloud_swing(qp), cloud_map_lift(amount), cloud_low_sheet(amount),
+				cloud_map_closed(amount, overcast_cover)));
 		float depth = d * CLOUD_THICK * 0.5 / max(overcast_sun_dir.y, 0.2) * EXTINCTION;
 		return veiled * (1.0 - overcast_shadow * (1.0 - exp(-depth)));
 	}
