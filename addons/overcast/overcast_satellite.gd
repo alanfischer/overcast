@@ -21,7 +21,7 @@ signal updated
 signal failed(message: String)
 
 const _WMS := "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi"
-const _COLORMAP := "https://gibs.earthdata.nasa.gov/colormaps/v1.3/Clean_Longwave_Infrared_Window_Band.xml"
+const _Colors := preload("res://addons/overcast/overcast_satellite_colors.gd")
 ## Layer, and the longitude the satellite stands over.
 const SATELLITES := [["GOES-East_ABI_Band13_Clean_Infrared", -75.2],
 	["GOES-West_ABI_Band13_Clean_Infrared", -137.2], ["Himawari_AHI_Band13_Clean_Infrared", 140.7]]
@@ -68,7 +68,7 @@ const COVER_SEEN_KM := (_CLOUD_COLDER.y - _CLOUD_COLDER.x) / _LAPSE
 var frame := 0
 
 var _http: HTTPRequest
-var _colormap := []
+var _colormap := _Colors.colormap()
 var _colors := {}
 var _busy := false
 var _asked := []  # the place and frame last fetched for
@@ -133,11 +133,6 @@ func _fetch(w: OvercastWeather, place: Vector2, want: int) -> void:
 	var error := ""
 	if layer.is_empty():
 		error = "no geostationary satellite over longitude %.1f" % place.y
-	elif _colormap.is_empty():
-		var got := await _download(_COLORMAP)
-		_colormap = parse_colormap(got.get_string_from_utf8()) if not got.is_empty() else {}
-		if _colormap.is_empty():
-			error = "no colour map"
 	var map: Image
 	var t := want
 	if error.is_empty():
@@ -188,7 +183,7 @@ func _url(layer: String, place: Vector2, t: int) -> String:
 
 ## The body of a GET, empty if it failed.
 func _download(url: String) -> PackedByteArray:
-	if _http.request(url, ["User-Agent: overcast-godot"]) != OK:
+	if _http.request(url, OvercastForecast.request_headers()) != OK:
 		return PackedByteArray()
 	var res: Array = await _http.request_completed
 	return res[3] if res[0] == HTTPRequest.RESULT_SUCCESS and res[1] == 200 else PackedByteArray()

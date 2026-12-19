@@ -138,7 +138,7 @@ func _fetch(t: float, place: Vector2, now: float) -> void:
 		url += "&models=" + ",".join(_asked_models)
 	if not api_key.is_empty():
 		url += "&apikey=" + api_key.uri_encode()
-	if _http.request(url, ["User-Agent: overcast-godot"]) == OK:
+	if _http.request(url, request_headers()) == OK:
 		_fetched_at = now
 		# Not again soon, answered or not: hours that still miss the moment would ask at once.
 		_retry_at = now + _RETRY
@@ -171,6 +171,12 @@ func _moved(place: Vector2) -> void:
 	times = PackedFloat64Array()
 	hours = []
 	_retry_at = _fetched_at + _MOVE_GAP
+
+
+## The headers to send a weather service: our name, except from a browser, which names itself
+## and, for a header of ours, first asks the server's leave, which NASA's refuses.
+static func request_headers() -> PackedStringArray:
+	return PackedStringArray() if OS.has_feature("web") else PackedStringArray(["User-Agent: overcast-godot"])
 
 
 ## `c` in a world whose north is turned `north` degrees from -Z, clockwise seen from above
