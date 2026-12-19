@@ -308,6 +308,9 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 		float sky_in = cloud_sky_in(od_up * k, (od_eye + 0.5 * step_od) * CLOUD_LIGHT_DEPTH);
 		vec3 radiance = sun_col * (CLOUD_SUN * cloud_scatter(od * k, phases, last_phase))
 			+ sky_col * sky_in + ground_col * cloud_diffuse(od_down * k);
+		// Under a deck a cover map closes, the light has come through it, from a sun far off
+		// across the deck and the whole sky over it: grey, whatever colour a low sun is.
+		radiance = mix(radiance, vec3(dot(radiance, OVERCAST_LUMA)), closed);
 		float absorbed = 1.0 - exp(-step_od);
 		od_eye += step_od;
 		scattered += trans * radiance * absorbed;
@@ -903,6 +906,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 		vec2 wind = cloud_wind();
 		vec2 layer = cloud_layer(cam, eye_dir, dist);
 		vec2 cp = layer + wind;
+		float low_amount = cloud_low_amount(cp);
 		float toward = clamp(dot(eye_dir, sun) * 0.5 + 0.5, 0.0, 1.0);
 		vec3 lit_col;
 		vec3 shadow_col;
@@ -939,7 +943,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			cover = smoothstep(edge - spread * 0.6 - far * 0.15, edge + spread * 1.2, n);
 			cover = mix(cover, 1.0 - (1.0 - cover) * (1.0 - cover), far * 0.6);
 			// A deck a cover map closes is closed, wherever the noise would thin it.
-			cover = max(cover, cloud_map_closed(cloud_low_amount(cp), overcast_cover));
+			cover = max(cover, cloud_map_closed(low_amount, overcast_cover));
 			cover *= smoothstep(-0.01, 0.05, up);
 			// Light from the sun loses itself in the cloud it crosses on the way (Beer's law: two
 			// steps sunward through the layer) and in the cloud above us, so thick bases go grey.
@@ -967,8 +971,10 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			rim = exp(-thick * 10.0);
 		}
 		// Stratus: one even grey, a little darker where it is thicker.
-		float stratus = cloud_stratus_of(cloud_low_sheet(cloud_low_amount(cp)));
+		float stratus = cloud_stratus_of(cloud_low_sheet(low_amount));
 		lit = mix(lit, mix(shadow_col, lit_col, 0.6) * mix(0.7, 1.0, shade), stratus * 0.8);
+		// A deck a cover map closes is lit through itself: grey, as cloud_march has it.
+		lit = mix(lit, vec3(dot(lit, OVERCAST_LUMA)), cloud_map_closed(low_amount, overcast_cover));
 		// Storm cloud: grey, darker than the sky it closes over.
 		vec3 heavy = vec3(storm_lum) * 0.7 * mix(0.6, 1.1, toward * toward) * storm_body * mix(0.6, 1.0, shade);
 		// Its thin spots are no brighter than the sky they would open onto.
