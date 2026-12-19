@@ -2,8 +2,8 @@ class_name OvercastSatellite
 extends Node
 ## Where the clouds really are round a placed sky (OvercastSky.placed): geostationary infrared
 ## from NASA GIBS (gibs.earthdata.nasa.gov), every ten minutes, laid as the sky's cover map. Tops
-## well colder than clear ground are cloud, and how cold says how high: each layer takes what is
-## at its height and is clear where the satellite sees clear ground, whatever a forecast says.
+## well colder than clear ground are cloud, and how cold says how high: each layer takes the cloud
+## it tops and is clear where the satellite sees clear ground, whatever a forecast says.
 ## Under a top it has no say, so a forecast's lower layers stay there. It reads by the weather's
 ## `temperature`, the air at the ground. Fog and low cloud as warm as the ground are lost to it,
 ## so clear ground says nothing of layers too low for a top there to read as cloud: those keep
@@ -43,6 +43,10 @@ const _METRES_PER_DEGREE := 111320.0
 const _CLOUD_COLDER := Vector2(9.0, 16.0)
 ## °C clear ground can lie under the air, on a still clear night.
 const _GROUND_UNDER_AIR := 8.0
+## °C under the coldest such ground over which a pixel is cloud whatever the frame: with less to
+## spare than _CLOUD_COLDER, which allows for the frame's own ground, high and low, being the
+## reference. A frame under one deck has no clear ground to go by, and its deck must still read.
+const _CLOUD_UNDER_NIGHT := Vector2(4.0, 10.0)
 ## °C the air cools per km up, and the km of a top at the map's green and blue 1 (the shader's
 ## too).
 const _LAPSE := 6.5
@@ -234,7 +238,8 @@ static func temperature_of(rgb: int, colormap: Array, cache: Dictionary) -> floa
 
 ## The cover map from an infrared frame, with `air` the ground's air in °C: red how cloudy (a top
 ## well colder than clear ground, which is the frame's warm tenth or a little under the air,
-## whichever is warmer), green how high its top is, blue how high a top must stand to read as
+## whichever is warmer; or a little colder than any clear ground could be under the air), green
+## how high its top is, blue how high a top must stand to read as
 ## cloud here (both COVER_TOP_KM at 1, by the lapse rate from the air): what reads clear says
 ## nothing of layers under that. Alpha the say: none where the frame holds nothing. Null if it
 ## holds next to nothing.
@@ -256,9 +261,12 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 	if known.size() < n / 4:
 		return null
 	known.sort()
-	var clear := maxf(known[int(known.size() * 0.9)], air - _GROUND_UNDER_AIR)
+	var warm := known[int(known.size() * 0.9)]
+	var night := air - _GROUND_UNDER_AIR
+	var clear := maxf(warm, night)
 	# A top lower than this is too warm to tell from the ground: clear here may be a low deck.
-	var seen := int(clampf((_CLOUD_COLDER.y + air - clear) / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
+	var lowest := minf(_CLOUD_COLDER.y + air - clear, _CLOUD_UNDER_NIGHT.y + air - night)
+	var seen := int(clampf(lowest / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
 	var cover := PackedByteArray()
 	cover.resize(n * 4)
 	for i in n:
@@ -266,7 +274,9 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 		var c := temps[i]
 		if is_nan(c):
 			continue
-		cover[i * 4] = int(smoothstep(_CLOUD_COLDER.x, _CLOUD_COLDER.y, clear - c) * 255.0)
+		var cloud := maxf(smoothstep(_CLOUD_COLDER.x, _CLOUD_COLDER.y, clear - c),
+			smoothstep(_CLOUD_UNDER_NIGHT.x, _CLOUD_UNDER_NIGHT.y, night - c))
+		cover[i * 4] = int(cloud * 255.0)
 		cover[i * 4 + 1] = int(clampf((air - c) / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
 		cover[i * 4 + 3] = 255
 	return Image.create_from_data(frame_image.get_width(), frame_image.get_height(), false,

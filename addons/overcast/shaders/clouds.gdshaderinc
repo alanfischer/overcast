@@ -72,17 +72,22 @@ float cloud_fair() {
 	return (1.0 - smoothstep(0.7, 0.95, overcast_cover)) * (1.0 - 0.8 * overcast_sheet);
 }
 
-// How far toward stratus the layer has spread: 0 up to stratocumulus, 1 at a full sheet.
-float cloud_stratus() {
-	return max(overcast_sheet * 2.0 - 1.0, 0.0);
+// How far toward stratus a layer spread `sheet` has gone: 0 up to stratocumulus, 1 at a full
+// sheet. cloud_stratus is the cloud layer's own.
+float cloud_stratus_of(float sheet) {
+	return max(sheet * 2.0 - 1.0, 0.0);
 }
 
-// The layer spread out (overcast_sheet) from density `n` at noise point cp: toward
-// stratocumulus, rolls of cells packed side by side across the wind with thin gaps between;
-// toward stratus, broad smooth patches that close into one even sheet.
-// `sharp` as cloud_tex2_sharp.
-float cloud_spread_at(vec2 cp, float n, bool sharp) {
-	if (overcast_sheet <= 0.0) {
+float cloud_stratus() {
+	return cloud_stratus_of(overcast_sheet);
+}
+
+// The layer spread out `sheet` (overcast_sheet, or cloud_low_sheet's where a cover map is laid)
+// from density `n` at noise point cp: toward stratocumulus, rolls of cells packed side by side
+// across the wind with thin gaps between; toward stratus, broad smooth patches that close into
+// one even sheet. `sharp` as cloud_tex2_sharp.
+float cloud_spread_at(vec2 cp, float n, bool sharp, float sheet) {
+	if (sheet <= 0.0) {
 		return n;
 	}
 	vec2 tp = vec2(cp.x * 0.5, cp.y * 0.9) + vec2(4.2, 1.1);
@@ -90,11 +95,11 @@ float cloud_spread_at(vec2 cp, float n, bool sharp) {
 	vec2 t = sharp ? cloud_tex2_sharp(tp) : cloud_tex2(tp);
 	float cells = 0.85 - t.g * 0.75 + (n - 0.5) * 0.3;
 	float even = 0.62 + ((sharp ? cloud_tex2_sharp(ep).r : cloud_tex(ep)) - 0.5) * 0.7 + (n - 0.5) * 0.06;
-	return mix(mix(n, cells, min(overcast_sheet * 2.0, 1.0)), even, cloud_stratus());
+	return mix(mix(n, cells, min(sheet * 2.0, 1.0)), even, cloud_stratus_of(sheet));
 }
 
 float cloud_spread(vec2 cp, float n) {
-	return cloud_spread_at(cp, n, false);
+	return cloud_spread_at(cp, n, false, overcast_sheet);
 }
 
 // Perlin swelling into round billows: worley cells push the outline out into lobes, so a cloud's
@@ -185,12 +190,17 @@ vec3 cloud_map_uv(vec2 w, float height, vec2 carried) {
 // starts to read as cloud at all (OvercastSatellite's).
 const float COVER_TOP_KM = 16.0;
 const float COVER_SEEN_KM = 7.0 / 6.5;
+// How far over a layer's base a top can stand and still be that layer's cloud, real km: a deck's
+// depth. Over more than that, over the next km, it hides the layer.
+const float COVER_DEPTH_KM = 2.5;
 
 // What one cover map, laid at `place` in `half` of the texture (0 left, 1 right), sees of a layer
-// `height` up at noise point q, as (cloud seen there times say, say). A top at the layer's height
-// is that layer's cloud; one well above it hides it, so the map has no say over what lies under.
-// Clear says nothing of a layer too low for a top there to be seen: a low deck as warm as the
-// ground reads clear, and the layer keeps its own.
+// `height` up at noise point q, as (cloud seen there times say, say). A top is the cloud of the
+// layer it tops: from a little under the layer's base to COVER_DEPTH_KM over it. One higher than
+// that hides the layer, so the map has no say over what lies under; a layer over every top is
+// clear. Clear says nothing of a layer too low for a top there to be seen: a low deck as warm as
+// the ground reads clear, and the layer keeps its own.
+
 vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 	if (place.z <= 0.0) {
 		return vec2(0.0);
@@ -204,10 +214,12 @@ vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 	vec2 uv = clamp(at.xy, 0.0, 1.0);
 	vec4 m = textureLod(overcast_cover_map, vec2((uv.x + half) * 0.5, uv.y), 0.0);
 	float km = height / overcast_cover_map_frame.w * 0.001;
-	float rise = log(max(m.g * COVER_TOP_KM, 0.05) / max(km, 0.05));
+	float above = m.g * COVER_TOP_KM - km;
+	float under = smoothstep(COVER_DEPTH_KM, COVER_DEPTH_KM + 1.0, above);
+	float tops = smoothstep(-0.8, -0.3, above) * (1.0 - under);
 	float seen = smoothstep(m.b * COVER_TOP_KM - COVER_SEEN_KM, m.b * COVER_TOP_KM, km);
-	float say = m.a * at.z * place.z * ((1.0 - m.r) * seen + m.r * (1.0 - smoothstep(0.4, 0.8, rise)));
-	return vec2(m.r * (1.0 - smoothstep(0.4, 0.8, abs(rise))), 1.0) * say;
+	float say = m.a * at.z * place.z * ((1.0 - m.r) * seen + m.r * (1.0 - under));
+	return vec2(m.r * tops, 1.0) * say;
 }
 
 // How much of a layer `height` up stands at noise point q (as cp: the cloud layer's, the wind
@@ -230,17 +242,38 @@ bool cloud_map_laid() {
 	return overcast_cover_map_place.z + overcast_cover_map_was_place.z > 0.0;
 }
 
-// The broad swing that gathers clouds into fields (CLOUD_FIELDS), at noise point cp: the cover
-// map's where it has one.
-float cloud_field(vec2 cp) {
-	float swing = (cloud_tex(cp * CLOUD_FIELD_SCALE + vec2(2.1, 8.7) - cloud_wind() * 0.6) - 0.5)
+// How much of the cloud layer stands at noise point cp: the cover map's where it has one.
+float cloud_low_amount(vec2 cp) {
+	return cloud_map_laid() ? cloud_map_amount(cp, CLOUD_HEIGHT, overcast_cover) : overcast_cover;
+}
+
+// How far the cloud layer is spread where it stands at `amount`: a deck a cover map closes over
+// is a sheet, as a forecast's overcast is (OvercastForecast's low_sheet), however heaped the
+// sky's own scattered cloud.
+float cloud_low_sheet(float amount) {
+	return max(overcast_sheet, smoothstep(0.7, 1.0, amount) * smoothstep(0.0, 0.1, amount - overcast_cover));
+}
+
+// The broad swing that gathers clouds into fields (CLOUD_FIELDS), at noise point cp.
+float cloud_swing(vec2 cp) {
+	return (cloud_tex(cp * CLOUD_FIELD_SCALE + vec2(2.1, 8.7) - cloud_wind() * 0.6) - 0.5)
 		* CLOUD_FIELDS * cloud_fair();
+}
+
+// How far a cover map moves the density where it has the layer at `amount` (cloud_low_amount)
+// from the sky's own. Added after the layer is spread, which keeps only a little of what it is
+// given: a deck the map closes over is closed however it is spread.
+float cloud_map_lift(float amount) {
 	if (!cloud_map_laid()) {
-		return swing;
+		return 0.0;
 	}
 	// Where the map leaves none at all, none: at amount 0 the swing can still reach the edge.
-	float amount = cloud_map_amount(cp, CLOUD_HEIGHT, overcast_cover);
-	return swing + (amount - overcast_cover) * CLOUD_MAP_FIELD - (1.0 - smoothstep(0.0, 0.05, amount));
+	return (amount - overcast_cover) * CLOUD_MAP_FIELD - (1.0 - smoothstep(0.0, 0.05, amount));
+}
+
+// The swing and the cover map's lift together, at noise point cp.
+float cloud_field(vec2 cp) {
+	return cloud_swing(cp) + cloud_map_lift(cloud_low_amount(cp));
 }
 
 // Cloud density at `cp`, which comes back moved to where the shape was sampled (billows are the
@@ -250,8 +283,10 @@ float cloud_density(inout vec2 cp) {
 	vec2 warp = vec2(cloud_tex(cp * 0.5 + vec2(0.31, 0.17) - wind * 0.4),
 		cloud_tex(cp * 0.5 + vec2(5.71, 2.53) + wind * 0.3)) - 0.5;
 	cp += warp * 0.35;
-	return cloud_spread(cp, cloud_shape(cp) + (0.5 - cloud_tex2(cp * 3.1 + vec2(7.3, 2.9)).g)
-		* mix(0.08, 0.2, cloud_fair()) + cloud_field(cp));
+	float amount = cloud_low_amount(cp);
+	return cloud_spread_at(cp, cloud_shape(cp) + (0.5 - cloud_tex2(cp * 3.1 + vec2(7.3, 2.9)).g)
+		* mix(0.08, 0.2, cloud_fair()) + cloud_swing(cp), false, cloud_low_sheet(amount))
+		+ cloud_map_lift(amount);
 }
 
 // The density a cloud starts at. `amount` drives coverage, not opacity: at 0 the threshold sits
@@ -266,10 +301,12 @@ float cloud_coverage(float n, float amount) {
 	return smoothstep(edge - overcast_softness * 0.6, edge + overcast_softness * 1.2, n);
 }
 
-// The volumetric clouds' weather map: how much cloud stands over noise point cp, 0 to 1. Smooth
-// and broad, as the 3D noise carves the clouds themselves out of it.
-float cloud_weather(vec2 cp, float field) {
-	float n = cloud_spread_at(cp, cloud_tex2_sharp(cp * 0.45).r + field, true);
+// The volumetric clouds' weather map: how much cloud stands over noise point cp, 0 to 1, with
+// the swing, the cover map's lift and the spread (cloud_swing, cloud_map_lift, cloud_low_sheet)
+// taken once for the ray. Smooth and broad, as the 3D noise carves the clouds themselves out of
+// it.
+float cloud_weather(vec2 cp, float swing, float lift, float sheet) {
+	float n = cloud_spread_at(cp, cloud_tex2_sharp(cp * 0.45).r + swing, true, sheet) + lift;
 	float edge = mix(0.75, 0.25, overcast_cover);
 	return smoothstep(edge - 0.15, edge + 0.25, n);
 }
@@ -339,8 +376,9 @@ float cloud_sunlight(vec3 p) {
 		// One sample a third of the way up the slab, through the sun's slant of it.
 		float dq = cloud_distance_to(p, overcast_sun_dir, CLOUD_HEIGHT + CLOUD_THICK * 0.35);
 		vec2 qp = cloud_layer(p, overcast_sun_dir, dq) + cloud_wind();
+		float amount = cloud_low_amount(qp);
 		float d = cloud_volume_bulk(p + overcast_sun_dir * dq, p, cloud_volume_wind(), cloud_fair(),
-			cloud_weather(qp, cloud_field(qp)));
+			cloud_weather(qp, cloud_swing(qp), cloud_map_lift(amount), cloud_low_sheet(amount)));
 		float depth = d * CLOUD_THICK * 0.5 / max(overcast_sun_dir.y, 0.2) * EXTINCTION;
 		return veiled * (1.0 - overcast_shadow * (1.0 - exp(-depth)));
 	}

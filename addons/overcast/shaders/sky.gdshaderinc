@@ -237,7 +237,10 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 	float jitter = overcast_jitter(frag);
 	float last_phase;
 	vec4 phases = cloud_octave_phases(dot(eye_dir, sun), last_phase);
-	float field = cloud_field(cp);
+	float amount = cloud_low_amount(cp);
+	float swing = cloud_swing(cp);
+	float lift = cloud_map_lift(amount);
+	float sheet = cloud_low_sheet(amount);
 	vec3 wind = cloud_volume_wind();
 	float fair = cloud_fair();
 	vec2 cp_per_m = eye_dir.xz * (overcast_scale / CLOUD_HEIGHT);
@@ -261,7 +264,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 			break;
 		}
 		vec3 p = p0 + eye_dir * t;
-		float weather = cloud_weather(cp + cp_per_m * t, field);
+		float weather = cloud_weather(cp + cp_per_m * t, swing, lift, sheet);
 		if (weather > 0.0 && stride == dt) {
 			stride = fine;
 			clear_run = 0;
@@ -287,7 +290,7 @@ vec4 cloud_march(vec3 cam, vec3 eye_dir, float t0, vec2 cp, vec3 sun, vec3 sun_c
 		float lt = 0.0;
 		for (int j = 0; j < LIGHT_STEPS; j++) {
 			vec3 lp = p + sun * (lt + ls * 0.5);
-			float lw = cloud_weather(cp + (lp.xz - p0.xz) * (overcast_scale / CLOUD_HEIGHT), field);
+			float lw = cloud_weather(cp + (lp.xz - p0.xz) * (overcast_scale / CLOUD_HEIGHT), swing, lift, sheet);
 			od += cloud_volume_bulk(lp, cam, wind, fair, lw) * ls;
 			lt += ls;
 			ls *= 2.0;
@@ -961,7 +964,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			rim = exp(-thick * 10.0);
 		}
 		// Stratus: one even grey, a little darker where it is thicker.
-		float stratus = cloud_stratus();
+		float stratus = cloud_stratus_of(cloud_low_sheet(cloud_low_amount(cp)));
 		lit = mix(lit, mix(shadow_col, lit_col, 0.6) * mix(0.7, 1.0, shade), stratus * 0.8);
 		// Storm cloud: grey, darker than the sky it closes over.
 		vec3 heavy = vec3(storm_lum) * 0.7 * mix(0.6, 1.1, toward * toward) * storm_body * mix(0.6, 1.0, shade);
