@@ -36,6 +36,22 @@ func test_the_colour_map_reads_back_to_temperatures() -> void:
 	assert_true(cache.has(0x969696), "kept for the next frame")
 
 
+func test_it_carries_nasa_colour_map_and_asks_only_for_frames() -> void:
+	var map: Array = preload("res://addons/overcast/overcast_satellite_colors.gd").colormap()
+	assert_eq(map.size(), 237, "every coloured entry of GIBS' map, not the open-ended last")
+	for i in map.size() - 1:
+		assert_true(map[i][1] < map[i + 1][1], "coldest first")
+	var cache := {}
+	assert_almost_eq(Satellite.temperature_of(0xC5C5C5, map, cache), -18.85, 1e-3, "the grey ramp's top")
+	assert_almost_eq(Satellite.temperature_of(0x949494, map, cache), 0.15, 1e-3, "freezing")
+	assert_almost_eq(Satellite.temperature_of(0x00FFFF, map, cache), -19.35, 1e-3, "the last blue")
+	assert_almost_eq(Satellite.temperature_of(0xFFFF00, map, cache), -50.6, 1e-3, "the yellow")
+	var sat: Node = _keep(Satellite.new())
+	assert_eq(sat._colormap.size(), 237, "ready without asking NASA for it")
+	var source := FileAccess.get_file_as_string("res://addons/overcast/overcast_satellite.gd")
+	assert_false(source.contains("colormaps/"), "nor fetching it")
+
+
 func test_tops_colder_than_clear_ground_are_cloud_and_say_how_high() -> void:
 	var map := Satellite.parse_colormap(XML)
 	var frame := Image.create(8, 8, false, Image.FORMAT_RGBA8)

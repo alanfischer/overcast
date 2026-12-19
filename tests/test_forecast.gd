@@ -157,3 +157,12 @@ func test_a_move_forgets_the_last_places_hours() -> void:
 	f._process(0.0)
 	assert_eq(f.conditions_at(sky.unix_time), null, "moved, they were another place's")
 	assert_eq(f.asked, [Vector2(40.0, -100.0)], "so the new place is asked for")
+
+
+func test_a_browser_sends_no_header_of_ours() -> void:
+	# A browser asks the server's leave first for a header of ours, and NASA's says no.
+	var headers := Forecast.request_headers()
+	if OS.has_feature("web"):
+		assert_eq(headers.size(), 0, "the browser names itself")
+	else:
+		assert_eq(headers, PackedStringArray(["User-Agent: overcast-godot"]), "our name elsewhere")
