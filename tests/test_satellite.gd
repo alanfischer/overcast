@@ -52,6 +52,27 @@ func test_it_carries_nasa_colour_map_and_asks_only_for_frames() -> void:
 	assert_false(source.contains("colormaps/"), "nor fetching it")
 
 
+func test_a_deck_does_not_open_into_hard_holes() -> void:
+	var map: Array = preload("res://addons/overcast/overcast_satellite_colors.gd").colormap()
+	var frame := Image.create(20, 20, false, Image.FORMAT_RGBA8)
+	frame.fill(Color8(189, 189, 189))  # a -16 C deck
+	for y in range(6, 14):
+		for x in range(6, 14):
+			frame.set_pixel(x, y, Color8(156, 156, 156))  # a -3 C gap in it, 5.5 C air
+	frame.set_pixel(19, 0, Color8(134, 134, 134))  # 5.6 C: ground at the air's warmth
+	var cover := Satellite.cover_from(frame, map, 5.5)
+	assert_eq(cover.get_pixel(3, 3).r, 1.0, "the deck is cloud")
+	assert_gt(cover.get_pixel(6, 10).r, 0.3, "the gap's edge closes softly")
+	assert_lt(cover.get_pixel(8, 10).r, cover.get_pixel(6, 10).r, "less so further in")
+	assert_lt(cover.get_pixel(10, 10).a, 0.5, "a gap colder than the ground under a deck has little say")
+	var clear := Image.create(20, 20, false, Image.FORMAT_RGBA8)
+	clear.fill(Color8(156, 156, 156))
+	clear.set_pixel(5, 5, Color8(189, 189, 189))
+	var fair := Satellite.cover_from(clear, map, 5.5)
+	assert_eq(fair.get_pixel(12, 12).a, 1.0, "under a clear frame, clear keeps all its say")
+	assert_eq(fair.get_pixel(5, 5).r, 1.0, "and a small cloud all it has")
+
+
 func test_tops_colder_than_clear_ground_are_cloud_and_say_how_high() -> void:
 	var map := Satellite.parse_colormap(XML)
 	var frame := Image.create(8, 8, false, Image.FORMAT_RGBA8)

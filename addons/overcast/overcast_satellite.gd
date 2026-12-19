@@ -47,6 +47,13 @@ const _GROUND_UNDER_AIR := 8.0
 ## spare than _CLOUD_COLDER, which allows for the frame's own ground, high and low, being the
 ## reference. A frame under one deck has no clear ground to go by, and its deck must still read.
 const _CLOUD_UNDER_NIGHT := Vector2(4.0, 10.0)
+## Share of a frame's pixels reading cloud over which it is under a deck, and fully so.
+const _DECKED := Vector2(0.4, 0.6)
+## °C under the air below which, under a deck, what reads clear may be cloud, and above which it
+## is ground.
+const _GROUND_SURE := Vector2(6.0, 1.0)
+## Pixels each way a frame is softened over.
+const _SOFTEN := 3
 ## °C the air cools per km up, and the km of a top at the map's green and blue 1 (the shader's
 ## too).
 const _LAPSE := 6.5
@@ -231,13 +238,36 @@ static func temperature_of(rgb: int, colormap: Array, cache: Dictionary) -> floa
 	return t
 
 
+## `field` (w by h) averaged over a square `radius` pixels out from each.
+static func _blurred(field: PackedFloat32Array, w: int, h: int, radius: int) -> PackedFloat32Array:
+	var across := PackedFloat32Array()
+	across.resize(field.size())
+	for y in h:
+		for x in w:
+			var sum := 0.0
+			for dx in range(-radius, radius + 1):
+				sum += field[y * w + clampi(x + dx, 0, w - 1)]
+			across[y * w + x] = sum
+	var out := PackedFloat32Array()
+	out.resize(field.size())
+	for y in h:
+		for x in w:
+			var sum := 0.0
+			for dy in range(-radius, radius + 1):
+				sum += across[clampi(y + dy, 0, h - 1) * w + x]
+			out[y * w + x] = sum
+	return out
+
+
 ## The cover map from an infrared frame, with `air` the ground's air in °C: red how cloudy (a top
 ## well colder than clear ground, which is the frame's warm tenth or a little under the air,
 ## whichever is warmer; or a little colder than any clear ground could be under the air), green
 ## how high its top is, blue how high a top must stand to read as
 ## cloud here (both COVER_TOP_KM at 1, by the lapse rate from the air): what reads clear says
-## nothing of layers under that. Alpha the say: none where the frame holds nothing. Null if it
-## holds next to nothing.
+## nothing of layers under that. Alpha the say: none where the frame holds nothing, and little,
+## in a frame mostly under cloud, where clear reads colder than the ground would. Each reading is
+## softened over a few pixels round it, so a deck's gaps close softly. Null if it holds next to
+## nothing.
 static func cover_from(frame_image: Image, colormap: Array, air: float, cache := {}) -> Image:
 	frame_image.convert(Image.FORMAT_RGBA8)
 	var data := frame_image.get_data()
@@ -262,17 +292,65 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 	# A top lower than this is too warm to tell from the ground: clear here may be a low deck.
 	var lowest := minf(_CLOUD_COLDER.y + air - clear, _CLOUD_UNDER_NIGHT.y + air - night)
 	var seen := int(clampf(lowest / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
+	var w := frame_image.get_width()
+	var h := frame_image.get_height()
+	var clouds := PackedFloat32Array()
+	clouds.resize(n)
+	var cloudy := 0
+	for i in n:
+		var c := temps[i]
+		if is_nan(c):
+			continue
+		clouds[i] = maxf(smoothstep(_CLOUD_COLDER.x, _CLOUD_COLDER.y, clear - c),
+			smoothstep(_CLOUD_UNDER_NIGHT.x, _CLOUD_UNDER_NIGHT.y, night - c))
+		if clouds[i] >= 0.5:
+			cloudy += 1
+	# In a frame mostly under cloud, what reads clear but is colder than ground under the air
+	# would be may be a deck as warm as its top: it has less say, and the forecast more. Ground
+	# near the air's warmth is clear ground.
+	var decked := smoothstep(_DECKED.x, _DECKED.y, float(cloudy) / known.size())
+	# Cloud, cloud times its top, and say, each over a few pixels round: the satellite's 2 km
+	# pixels are blurred already, and a deck's edge drawn from them sharp is a cliff. `held`
+	# counts the pixels the frame holds, so its edge and its gaps do not dim what it does hold.
+	var amount := PackedFloat32Array()
+	var lifted := PackedFloat32Array()
+	var say := PackedFloat32Array()
+	var held := PackedFloat32Array()
+	amount.resize(n)
+	lifted.resize(n)
+	say.resize(n)
+	held.resize(n)
+	for i in n:
+		var c := temps[i]
+		if is_nan(c):
+			continue
+		var sure := smoothstep(air - _GROUND_SURE.x, air - _GROUND_SURE.y, c)
+		amount[i] = clouds[i]
+		lifted[i] = clouds[i] * clampf((air - c) / _LAPSE / COVER_TOP_KM, 0.0, 1.0)
+		say[i] = 1.0 - decked * (1.0 - sure) * (1.0 - clouds[i])
+		held[i] = 1.0
+	amount = _blurred(amount, w, h, _SOFTEN)
+	lifted = _blurred(lifted, w, h, _SOFTEN)
+	say = _blurred(say, w, h, _SOFTEN)
+	held = _blurred(held, w, h, _SOFTEN)
 	var cover := PackedByteArray()
 	cover.resize(n * 4)
 	for i in n:
 		cover[i * 4 + 2] = seen  # everywhere, so the filtering at the frame's edge keeps it
-		var c := temps[i]
-		if is_nan(c):
+		if is_nan(temps[i]):
 			continue
-		var cloud := maxf(smoothstep(_CLOUD_COLDER.x, _CLOUD_COLDER.y, clear - c),
-			smoothstep(_CLOUD_UNDER_NIGHT.x, _CLOUD_UNDER_NIGHT.y, night - c))
-		cover[i * 4] = int(cloud * 255.0)
-		cover[i * 4 + 1] = int(clampf((air - c) / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
-		cover[i * 4 + 3] = 255
+		var known_here := maxf(held[i], 1e-4)
+		var near := amount[i] / known_here
+		var own_top := clampf((air - temps[i]) / _LAPSE / COVER_TOP_KM, 0.0, 1.0)
+		# Its own cloud, or the cloud round it where more: a gap closes softly, and a small cloud
+		# keeps all it has.
+		var cloud := maxf(clouds[i], near)
+		cover[i * 4] = int(clampf(cloud, 0.0, 1.0) * 255.0)
+		# A top is its own, or where the cloud round it stands when that is the more.
+		var top := own_top if clouds[i] >= near else lifted[i] / maxf(amount[i], 1e-4)
+		cover[i * 4 + 1] = int(top * 255.0)
+		var own_say := 1.0 - decked * (1.0 - smoothstep(air - _GROUND_SURE.x, air - _GROUND_SURE.y,
+			temps[i])) * (1.0 - clouds[i])
+		cover[i * 4 + 3] = int(clampf(maxf(own_say, say[i] / known_here), 0.0, 1.0) * 255.0)
 	return Image.create_from_data(frame_image.get_width(), frame_image.get_height(), false,
 		Image.FORMAT_RGBA8, cover)
