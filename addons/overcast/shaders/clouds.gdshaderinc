@@ -236,7 +236,7 @@ float cloud_map_amount(vec2 q, float height, float amount) {
 // A cover map's closed deck: 1 where the map has made a layer near whole, over what the sky gave
 // it as `own`, however heaped that was. A forecast's overcast is spread so too.
 float cloud_map_closed(float amount, float own) {
-	return smoothstep(0.7, 1.0, amount) * smoothstep(0.0, 0.1, amount - own);
+	return smoothstep(0.5, 1.0, amount) * smoothstep(0.0, 0.1, amount - own);
 }
 
 // A higher layer's kind (`sheet`, its own) where a cover map has made `amount` of what the sky
