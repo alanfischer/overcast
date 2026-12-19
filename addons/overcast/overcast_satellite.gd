@@ -5,7 +5,9 @@ extends Node
 ## well colder than clear ground are cloud, and how cold says how high: each layer takes what is
 ## at its height and is clear where the satellite sees clear ground, whatever a forecast says.
 ## Under a top it has no say, so a forecast's lower layers stay there. It reads by the weather's
-## `temperature`, the air at the ground. Fog and low cloud as warm as the ground are lost to it.
+## `temperature`, the air at the ground. Fog and low cloud as warm as the ground are lost to it,
+## so clear ground says nothing of layers too low for a top there to read as cloud: those keep
+## what the forecast says, and a winter stratus deck it cannot see stays.
 ## 2 km pixels: overhead that is one or two, so mostly it places the banks and gaps toward the
 ## horizon. GOES-East, GOES-West and Himawari see the
 ## Americas, the Pacific and East Asia; Europe, Africa and India are out of their sight.
@@ -41,9 +43,13 @@ const _METRES_PER_DEGREE := 111320.0
 const _CLOUD_COLDER := Vector2(9.0, 16.0)
 ## °C clear ground can lie under the air, on a still clear night.
 const _GROUND_UNDER_AIR := 8.0
-## °C the air cools per km up, and the km of a top at the map's green 1 (the shader's too).
+## °C the air cools per km up, and the km of a top at the map's green and blue 1 (the shader's
+## too).
 const _LAPSE := 6.5
 const COVER_TOP_KM := 16.0
+## Km under the height in blue where a top starts to read as cloud at all: _CLOUD_COLDER's spread
+## by the lapse rate (the shader's COVER_SEEN_KM).
+const COVER_SEEN_KM := (_CLOUD_COLDER.y - _CLOUD_COLDER.x) / _LAPSE
 
 ## Fetch and lay the satellite's clouds. Sends the sky's place to NASA.
 @export var enabled := false:
@@ -228,8 +234,10 @@ static func temperature_of(rgb: int, colormap: Array, cache: Dictionary) -> floa
 
 ## The cover map from an infrared frame, with `air` the ground's air in °C: red how cloudy (a top
 ## well colder than clear ground, which is the frame's warm tenth or a little under the air,
-## whichever is warmer), green how high its top is (COVER_TOP_KM at 1, by the lapse rate from the
-## air), alpha the say: none where the frame holds nothing. Null if it holds next to nothing.
+## whichever is warmer), green how high its top is, blue how high a top must stand to read as
+## cloud here (both COVER_TOP_KM at 1, by the lapse rate from the air): what reads clear says
+## nothing of layers under that. Alpha the say: none where the frame holds nothing. Null if it
+## holds next to nothing.
 static func cover_from(frame_image: Image, colormap: Array, air: float, cache := {}) -> Image:
 	frame_image.convert(Image.FORMAT_RGBA8)
 	var data := frame_image.get_data()
@@ -249,9 +257,12 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 		return null
 	known.sort()
 	var clear := maxf(known[int(known.size() * 0.9)], air - _GROUND_UNDER_AIR)
+	# A top lower than this is too warm to tell from the ground: clear here may be a low deck.
+	var seen := int(clampf((_CLOUD_COLDER.y + air - clear) / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
 	var cover := PackedByteArray()
 	cover.resize(n * 4)
 	for i in n:
+		cover[i * 4 + 2] = seen  # everywhere, so the filtering at the frame's edge keeps it
 		var c := temps[i]
 		if is_nan(c):
 			continue

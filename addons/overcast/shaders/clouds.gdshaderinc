@@ -27,8 +27,9 @@ global uniform float overcast_sheet;     // 0 heaped cumulus, 0.5 stratocumulus,
 global uniform vec3 overcast_sun_dir;    // unit, toward the sun
 #endif
 global uniform float overcast_volumetric; // 1 when the sky ray-marches its clouds
-// Where the clouds really are (OvercastSky.set_cover_map): a map, white where cloudy, black where
-// clear and mid grey where it has no say, of the real ground round the scene's origin, north up.
+// Where the clouds really are (OvercastSky.set_cover_map): a map, red how cloudy, green how high
+// the tops, blue how high a top must stand to be seen, alpha its say, of the real ground round
+// the scene's origin, north up.
 // frame: east's world direction (xz), the real metres the map spans, the sky's world_scale.
 // place: the drift when it was laid, and its weight (0 off). _was_place: the one before, fading
 // out. Both are in the one texture, the laid on the left and the one before on the right: a
@@ -180,12 +181,16 @@ vec3 cloud_map_uv(vec2 w, float height, vec2 carried) {
 	return vec3(uv, 1.0 - smoothstep(0.42, 0.5, max(abs(uv.x - 0.5), abs(uv.y - 0.5))));
 }
 
-// The cover maps' tops, real km, at green 1.
+// The cover maps' tops, real km, at green and blue 1; and the km under blue's height where a top
+// starts to read as cloud at all (OvercastSatellite's).
 const float COVER_TOP_KM = 16.0;
+const float COVER_SEEN_KM = 7.0 / 6.5;
 
 // What one cover map, laid at `place` in `half` of the texture (0 left, 1 right), sees of a layer
 // `height` up at noise point q, as (cloud seen there times say, say). A top at the layer's height
 // is that layer's cloud; one well above it hides it, so the map has no say over what lies under.
+// Clear says nothing of a layer too low for a top there to be seen: a low deck as warm as the
+// ground reads clear, and the layer keeps its own.
 vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 	if (place.z <= 0.0) {
 		return vec2(0.0);
@@ -198,8 +203,10 @@ vec2 cloud_map_one(float half, vec4 place, vec2 q, float height) {
 		(wind - place.xy) * to_world + OVERCAST_VIEWER.xz);
 	vec2 uv = clamp(at.xy, 0.0, 1.0);
 	vec4 m = textureLod(overcast_cover_map, vec2((uv.x + half) * 0.5, uv.y), 0.0);
-	float rise = log(max(m.g * COVER_TOP_KM, 0.05) / max(height / overcast_cover_map_frame.w * 0.001, 0.05));
-	float say = m.a * at.z * place.z * (1.0 - m.r * smoothstep(0.4, 0.8, rise));
+	float km = height / overcast_cover_map_frame.w * 0.001;
+	float rise = log(max(m.g * COVER_TOP_KM, 0.05) / max(km, 0.05));
+	float seen = smoothstep(m.b * COVER_TOP_KM - COVER_SEEN_KM, m.b * COVER_TOP_KM, km);
+	float say = m.a * at.z * place.z * ((1.0 - m.r) * seen + m.r * (1.0 - smoothstep(0.4, 0.8, rise)));
 	return vec2(m.r * (1.0 - smoothstep(0.4, 0.8, abs(rise))), 1.0) * say;
 }
 

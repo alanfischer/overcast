@@ -61,6 +61,27 @@ func test_tops_colder_than_clear_ground_are_cloud_and_say_how_high() -> void:
 	assert_eq(Satellite.cover_from(frame, map, 20.0), null, "an empty frame is none")
 
 
+func test_clear_says_nothing_of_a_deck_too_low_to_see() -> void:
+	var map := Satellite.parse_colormap(XML)
+	var frame := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	# A winter morning: a stratus deck over the whole frame, its top at 0 C under 4 C air.
+	frame.fill(Color8(150, 150, 150))
+	frame.set_pixel(0, 0, Color(0, 0, 0, 0))
+	var cover := Satellite.cover_from(frame, map, 4.0)
+	assert_eq(cover.get_pixel(3, 3).r, 0.0, "the deck is as warm as clear ground, so it reads clear")
+	var seen := cover.get_pixel(3, 3).b * Satellite.COVER_TOP_KM
+	assert_almost_eq(seen, 20.0 / 6.5, 0.1, "a top must reach 16 C under the clear, by the lapse rate")
+	assert_gt(seen - Satellite.COVER_SEEN_KM, 1.5,
+		"so a low layer at 1.5 km is under what it can see, and keeps the forecast's cloud")
+	assert_lt(seen, 4.0, "while a mid layer at 4 km is clear where it is")
+	assert_eq(cover.get_pixel(0, 0).b, cover.get_pixel(3, 3).b, "kept where the frame holds nothing")
+	assert_eq(cover.get_pixel(0, 0).a, 0.0, "which still has no say")
+	frame.fill(Color8(100, 100, 100))
+	var night := Satellite.cover_from(frame, map, 28.0)
+	assert_almost_eq(night.get_pixel(3, 3).b * Satellite.COVER_TOP_KM, 24.0 / 6.5, 0.1,
+		"ground well under the air: a top must stand higher still")
+
+
 func test_frames_and_satellites() -> void:
 	var now := 1794960000.0
 	assert_eq(Satellite.frame_time(now - 7200.0 + 450.0, now), int(now - 7200.0), "the last frame at or before")
