@@ -45,6 +45,9 @@ const _FOG := 300.0
 const _BASE_PER_DEGREE := 125.0
 ## What the models are averaged for; the rest is the first model's.
 const _MODEL_MEAN := ["cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
+## Of the sky low and middle cloud cover between them, where they start to read as one deck, and
+## where they are one.
+const _DECK := Vector2(0.7, 0.9)
 
 ## Fetch and follow the real weather. Sends the sky's place to Open-Meteo.
 @export var enabled := false
@@ -253,6 +256,14 @@ static func conditions_of(v: Dictionary) -> OvercastConditions:
 		c.towering = maxf(c.towering, 0.9)
 	c.mid_sheet = maxf(smoothstep(0.5, 1.0, c.mid_cover), 0.9 if steady else 0.0)
 	c.high_sheet = smoothstep(0.7, 1.0, c.high_cover)
+	# Low and middle cloud each part covered cover most of the sky between them, as models that
+	# disagree on the deck's height give when their cloud is averaged: seen from under it, a deck.
+	# The low layer, the one seen, carries it: as much of the sky as the two cover, spread flat.
+	var both := 1.0 - (1.0 - c.low_cover) * (1.0 - c.mid_cover)
+	var deck := smoothstep(_DECK.x, _DECK.y, both) * (1.0 - convective)
+	c.low_cover = lerpf(c.low_cover, both, deck)
+	c.low_sheet = maxf(c.low_sheet, deck)
+	c.mid_sheet = maxf(c.mid_sheet, deck)
 	var mm := _num(v, "precipitation", 0.0)
 	c.rain = sqrt(mm / _DOWNPOUR) if mm >= 0.05 else 0.0
 	# Which falls as snow is the model's, which knows the air aloft; dry, it is the temperature's.
