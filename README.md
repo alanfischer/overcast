@@ -71,7 +71,9 @@ switches, and a mode where showers come and go on their own.
   file in a spatial shader and pass it as `OvercastSky.new({}, shader)`.
 - **A real place**: turn on `placed` and give `latitude`, `longitude`, `date` and `utc_offset`,
   and the sun, moon and stars stand where they do there at `time_of_day` local time (or set
-  `unix_time`). The moon's phase is the date's, the stars are the real ones (the Yale Bright Star
+  `unix_time`). The moon's phase is the date's and its face NASA's LRO maps (see
+  [addons/overcast/MOON.md](addons/overcast/MOON.md)), turned as it is turned there, with the
+  craters along the terminator in relief; the stars are the real ones (the Yale Bright Star
   Catalogue, to about magnitude 6.5, the brightest first out at dusk) turning about the real pole
   with the Milky Way where it lies, and night and dusk go by how high the sun really is, so a polar summer
   has no night. `north` says which way the world's north lies (-Z unturned). `OvercastSystem.sky_at`

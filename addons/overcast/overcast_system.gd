@@ -108,8 +108,8 @@ static func _perturbed(p: Vector3, which: _Body.Corrections, d: float) -> Vector
 ## The sky from `latitude` and `longitude` (degrees) on the home world at `unix` (seconds, UTC),
 ## its north turned `north` degrees from -Z. World space, unit vectors toward things:
 ## sun, and sun_scale (its size against the sun's from Earth);
-## moon, phase (0 new, 0.5 full), lit_from (toward the sun from it) and moon_scale (its size against
-##   Earth's moon's), moon_scale 0 for a world with none;
+## moon, phase (0 new, 0.5 full), lit_from (toward the sun from it), moon_pole (its north pole) and
+##   moon_scale (its size against Earth's moon's), moon_scale 0 for a world with none;
 ## stars: world to J2000 equatorial, the star catalogue's frame. bodies_at has the rest.
 func sky_at(unix: float, latitude: float, longitude: float, north := 0.0) -> Dictionary:
 	var d := _Ephemeris.days(unix)
@@ -133,9 +133,11 @@ func sky_at(unix: float, latitude: float, longitude: float, north := 0.0) -> Dic
 		out["moon"] = to_world * toward.normalized()
 		out["phase"] = fposmod(atan2(from_home.y, from_home.x) - atan2(-here.y, -here.x), TAU) / TAU
 		out["lit_from"] = to_world * (-there).normalized()
+		out["moon_pole"] = (to_world * moon.pole()).normalized()
 		out["moon_scale"] = moon.radius / MOON_RADIUS / (toward.length() / MOON_DISTANCE)
 	else:
-		out.merge({"moon": out["sun"], "phase": 0.0, "lit_from": out["sun"], "moon_scale": 0.0})
+		out.merge({"moon": out["sun"], "phase": 0.0, "lit_from": out["sun"], "moon_pole": Vector3.UP,
+			"moon_scale": 0.0})
 	return out
 
 
