@@ -50,6 +50,20 @@ func test_from_earth_the_sun_and_moon_are_as_big_as_ever() -> void:
 		assert_almost_eq(sky["moon_scale"], 1.0, 0.08, "the moon, give or take its month")
 
 
+## The moon's north is the ecliptic's, 23.4° off the celestial pole, and its face tilts by no more
+## than that from celestial north, as seen.
+func test_from_earth_the_moon_turns_its_face_with_the_ecliptic() -> void:
+	for unix in [1782043200.0, 1797897600.0, 2214183600.0]:
+		var sky: Dictionary = load(SOLAR).sky_at(unix, 44.49, -103.86)
+		var pole: Vector3 = sky["moon_pole"]
+		var north: Vector3 = (sky["stars"] as Basis).transposed() * Vector3(0.0, 0.0, 1.0)
+		assert_almost_eq(pole.length(), 1.0, 1e-5, "a unit pole")
+		assert_almost_eq(rad_to_deg(pole.angle_to(north)), 23.44, 0.1, "the ecliptic's pole")
+		var moon: Vector3 = sky["moon"]
+		var seen := (pole - moon * pole.dot(moon)).angle_to(north - moon * north.dot(moon))
+		assert_lt(rad_to_deg(seen), 25.0, "its axis on the sky, against celestial north")
+
+
 ## A world of one's own: a star, a home planet with a long day and two moons, and a giant near it.
 func _made() -> Resource:
 	var home := Body.new()
@@ -117,6 +131,7 @@ func test_a_world_with_no_moon_has_none_in_its_sky() -> void:
 	var s := _made()
 	s.find("Home").moons.clear()
 	assert_eq(s.sky_at(0.0, 0.0, 0.0)["moon_scale"], 0.0, "nothing to draw or to light the night")
+	assert_true(s.sky_at(0.0, 0.0, 0.0).has("moon_pole"), "and still a pole for the shader to take")
 
 
 func test_magnitude_by_size_and_albedo() -> void:

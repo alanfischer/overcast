@@ -14,6 +14,9 @@ const _Clouds = preload("res://addons/overcast/overcast_clouds.gd")
 const _Ephemeris = preload("res://addons/overcast/overcast_ephemeris.gd")
 const _System = preload("res://addons/overcast/overcast_system.gd")
 const _SOLAR_SYSTEM := "res://addons/overcast/solar_system.tres"
+## NASA's maps of the moon's face (MOON.md).
+const _MOON_ALBEDO := "res://addons/overcast/moon_albedo.png"
+const _MOON_HEIGHT := "res://addons/overcast/moon_height.png"
 ## The most planets and moons drawn at once: the nearest and brightest.
 const MAX_BODIES := 16
 const _SkyShader = preload("res://addons/overcast/shaders/sky.gdshader")
@@ -310,6 +313,7 @@ var _told_wind := Vector3.INF
 var _cover_map: Texture2D
 var _cover_span := 1.0
 var _stars_bound := false
+var _moon_bound := false
 ## The planets and moons for the shader, a row of texels each (_sync_bodies).
 var _body_texture: ImageTexture
 ## What the planets were last worked out for (_sync_bodies), them, and an unplaced sky's sun and
@@ -344,6 +348,7 @@ static var _air_noon_zenith := {}
 ## The noon sun on the ground, by haze: what the air's light on the scene is measured against.
 static var _air_noon_light := {}
 static var _catalogue: Texture2D
+static var _moon_maps: Array[Texture2D] = []
 static var _solar: _System
 ## Turns the galaxy's real pole to where the sky shader draws the Milky Way.
 static var _galaxy_turn := Basis(Quaternion(
@@ -490,11 +495,11 @@ func _sky_now() -> Dictionary:
 		now = {"sun": sun, "moon": moon, "lit_from": _lit_from(moon, sun, moon_phase),
 			"phase": moon_phase, "moves": true, "sun_height": _elevation(hours),
 			"moon_height": _elevation(hours - 24.0 * moon_phase),
-			"stars": Basis(_arc_axis(noon), -_arc_turn(hours))}
+			"stars": Basis(_arc_axis(noon), -_arc_turn(hours)), "moon_pole": -_arc_axis(noon)}
 	else:
 		now = {"sun": noon, "moon": noon, "lit_from": _lit_from(noon, noon, moon_phase),
 			"phase": moon_phase, "moves": false, "sun_height": _elevation(hours), "moon_height": 1.0,
-			"stars": Basis.IDENTITY}
+			"stars": Basis.IDENTITY, "moon_pole": -_arc_axis(noon)}
 	# Unplaced, the sun and moon are as big as they are on the date.
 	now.merge(_unplaced_scales)
 	return now
@@ -648,6 +653,7 @@ func _sync_light() -> void:
 	set_shader_parameter("light_strength", light_strength())
 	set_shader_parameter("moon_dir", moon_dir())
 	set_shader_parameter("moon_lit_from", _now["lit_from"])
+	set_shader_parameter("moon_pole", _now["moon_pole"])
 	set_shader_parameter("moonlight", _moonlight())
 	set_shader_parameter("star_basis", _now["stars"])
 	RenderingServer.material_set_param(get_rid(), &"sun_scale", _now["sun_scale"])
@@ -658,6 +664,13 @@ func _sync_light() -> void:
 			and DisplayServer.get_name() != "headless":
 		_stars_bound = true
 		RenderingServer.material_set_param(get_rid(), &"star_catalogue", _star_catalogue().get_rid())
+	# The moon's maps once it is up to be drawn, the same way.
+	if not _moon_bound and _now["moon_scale"] > 0.0 and DisplayServer.get_name() != "headless":
+		_moon_bound = true
+		if _moon_maps.is_empty():  # held, or the textures go and their RIDs with them
+			_moon_maps = [load(_MOON_ALBEDO), load(_MOON_HEIGHT)]
+		RenderingServer.material_set_param(get_rid(), &"moon_albedo", _moon_maps[0].get_rid())
+		RenderingServer.material_set_param(get_rid(), &"moon_height", _moon_maps[1].get_rid())
 	_sync_air()
 	_sync_layer()
 

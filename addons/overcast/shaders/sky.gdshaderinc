@@ -74,6 +74,17 @@ uniform float moon_size : hint_range(0.002, 0.5) = 0.03;   // angular radius, ra
 uniform vec3 moon_dir = vec3(0.0, -1.0, 0.0);
 uniform vec3 moon_lit_from = vec3(0.0, 1.0, 0.0);
 uniform float moonlight = 1.0;
+// The moon's north pole (unit, world space), which turns its face: OvercastSky sets it.
+uniform vec3 moon_pole = vec3(0.0, 1.0, 0.0);
+// Its face, longitude and latitude across and down, 0° in the middle: brightness (sRGB, decoded
+// here: a one-channel texture is not an sRGB format to the GPU) and height (0 to 1 over moon_relief
+// of its radius). OvercastSky binds NASA's LRO maps.
+uniform sampler2D moon_albedo : filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D moon_height : filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform float moon_relief = 0.0115;
+// How much steeper than they are its slopes are drawn, so what the low sun picks out reads at the
+// moon's size in the sky.
+uniform float moon_bump : hint_range(0.0, 20.0) = 4.0;
 uniform float night_stars : hint_range(0.0, 1.0) = 0.7;
 // The sun's and moon's sizes against sun_size and moon_size, by how near they are (0: no moon), and
 // the planets and moons (OvercastSky._sync_bodies lays them out).
@@ -379,6 +390,38 @@ vec3 overcast_ball(vec3 eye, vec3 toward, float r, out vec2 q) {
 	vec3 my = cross(mx, toward);
 	q = vec2(dot(eye, mx), dot(eye, my)) / sin(r);
 	return q.x * mx + q.y * my - toward * sqrt(max(1.0 - dot(q, q), 0.0));
+}
+
+// A point on the moon (`n`, the unit normal there, world space) in its own frame: x toward us, y
+// east, z north (moon_pole). The face it turns to us is longitude 0, east to the right with north
+// up, as seen from the ground; it nods north and south as its orbit carries it above and below
+// the ecliptic.
+vec3 overcast_moon_frame(vec3 n) {
+	vec3 toward_us = -moon_dir - moon_pole * dot(-moon_dir, moon_pole);
+	toward_us = length(toward_us) > 1e-4 ? normalize(toward_us) : -moon_dir;
+	return vec3(dot(n, toward_us), dot(n, cross(moon_pole, toward_us)), dot(n, moon_pole));
+}
+
+// The moon's ground at `n` (unit normal, world space), at `uv` on its maps: the normal tilted by
+// moon_height's slopes, steepened moon_bump times. `dx` and `dy` are uv across a pixel.
+vec3 overcast_moon_ground(vec3 n, vec2 uv, vec2 dx, vec2 dy) {
+	vec2 texel = 1.0 / vec2(textureSize(moon_height, 0));
+	float e = textureGrad(moon_height, uv + vec2(texel.x, 0.0), dx, dy).r;
+	float w = textureGrad(moon_height, uv - vec2(texel.x, 0.0), dx, dy).r;
+	float s = textureGrad(moon_height, uv + vec2(0.0, texel.y), dx, dy).r;
+	float no = textureGrad(moon_height, uv - vec2(0.0, texel.y), dx, dy).r;
+	// Rise per radian of ground, in radii: east along the parallel (shorter toward the poles),
+	// north along the meridian.
+	vec3 east = cross(moon_pole, n);
+	float across = length(east);
+	if (across < 1e-3) {
+		return n;
+	}
+	east /= across;
+	vec3 north = cross(n, east);
+	float rise_east = (e - w) * moon_relief / (2.0 * texel.x * TAU * across);
+	float rise_north = (no - s) * moon_relief / (2.0 * texel.y * PI);
+	return normalize(n - moon_bump * (rise_east * east + rise_north * north));
 }
 
 vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum) {
@@ -1010,16 +1053,28 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	// The ground hides a sun or moon below the horizon.
 	float sun_through = (1.0 - 0.95 * storm) * smoothstep(-0.02, 0.01, up);
 	float unclouded = 1.0 - smoothstep(0.15, 0.75, sun_hidden);
-	// The moon: a ball lit from one side, mottled with darker seas. Its dark side is the sky's
-	// colour with the stars put out: just seen by night, lost by day.
+	// The moon: a ball lit from one side, its face mapped. Its dark side is the sky's colour with
+	// the stars put out: just seen by night, lost by day. Where it would fall is worked out for
+	// every pixel, so the map's level of detail follows how big a pixel is on it, edges included.
 	float moon_r = moon_size * moon_scale;
+	vec2 moon_q;
+	vec3 moon_normal = overcast_ball(eye_dir, moon_dir, moon_r, moon_q);
+	vec3 moon_at = overcast_moon_frame(moon_normal);
+	vec2 moon_uv = vec2(atan(moon_at.y, moon_at.x) / TAU + 0.5, 0.5 - asin(clamp(moon_at.z, -1.0, 1.0)) / PI);
+	vec2 moon_dx = dFdx(moon_uv);
+	vec2 moon_dy = dFdy(moon_uv);
 	if (moon_scale > 0.0 && dot(eye_dir, moon_dir) > cos(moon_r * 1.1)) {
-		vec2 q;
-		vec3 normal = overcast_ball(eye_dir, moon_dir, moon_r, q);
-		float face = (1.0 - smoothstep(0.92, 1.0, length(q))) * sun_through * unclouded;
-		float lit = smoothstep(-0.03, 0.15, dot(normal, moon_lit_from));
-		float seas = overcast_vnoise(q * 2.2 + 7.0) * 0.6 + overcast_vnoise(q * 5.0 + 3.0) * 0.4;
-		vec3 ball = moon_color * mix(0.3, 0.6, smoothstep(0.35, 0.65, seas));
+		// Its rim a pixel soft at any size.
+		float edge = clamp(length(fwidth(eye_dir)) / sin(moon_r) * 1.5, 0.002, 0.08);
+		float face = (1.0 - smoothstep(1.0 - edge, 1.0, length(moon_q))) * sun_through * unclouded;
+		vec3 ball = moon_color * pow(textureGrad(moon_albedo, moon_uv, moon_dx, moon_dy).r, 2.2);
+		vec3 ground = overcast_moon_ground(moon_normal, moon_uv, moon_dx, moon_dy);
+		// Lommel-Seeliger, as its dust scatters: a full moon as bright at its rim as in the middle,
+		// darkening toward the terminator, where the slopes facing the sun catch it.
+		float sunward = max(dot(ground, moon_lit_from), 0.0);
+		float toward_eye = max(dot(moon_normal, -eye_dir), 0.02);
+		float lit = 2.0 * sunward / (sunward + toward_eye)
+			* smoothstep(-0.03, 0.01, dot(moon_normal, moon_lit_from));
 		col = mix(col, air_col + ball * 0.04, face);
 		col += ball * lit * face * mix(0.45, moon_energy, night_amount);
 	}
