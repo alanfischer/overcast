@@ -43,6 +43,29 @@ func test_the_planets_stand_where_they_do() -> void:
 		[202.853204, 69.474319, 5.451], [284.735713, -1.286185, 7.789]], "New York, 2040")
 
 
+## Jupiter's four big moons east or west of it along its equator, in its equatorial radii (west
+## positive), against Meeus' tables (Astronomical Algorithms, ch. 44, with their largest
+## disturbances), from 2026 to 2050: within a third of Jupiter's radius, Europa's pull by Io and
+## Ganymede the most of it.
+func test_jupiters_moons_go_round_as_meeus_has_them() -> void:
+	var system: Resource = load(SOLAR)
+	var meeus := {1798002000.0: [4.919, 8.013, -13.369, -24.100], 1906588800.0: [-0.410, -7.784, 14.997, -26.224],
+		2209075200.0: [-2.658, -7.663, -14.872, -23.206], 2524608000.0: [0.973, 5.251, 12.536, -22.877]}
+	var names := ["Io", "Europa", "Ganymede", "Callisto"]
+	for unix in meeus:
+		var bodies: Array = system.bodies_at(unix, 44.49, -103.86)
+		var jupiter := _body(bodies, "Jupiter")
+		var toward: Vector3 = jupiter["dir"]
+		var pole: Vector3 = jupiter["pole"]
+		var east := (pole - toward * pole.dot(toward)).normalized().cross(toward)
+		if east.dot(Vector3(0.0, 0.0, 1.0).cross(toward)) < 0.0:
+			east = -east
+		for i in names.size():
+			var moon := _body(bodies, names[i])
+			var west: float = -(moon["dir"] - toward).dot(east) * jupiter["distance"] / 71492.0
+			assert_almost_eq(west, meeus[unix][i], 0.35, "%s at %d" % [names[i], unix])
+
+
 func test_from_earth_the_sun_and_moon_are_as_big_as_ever() -> void:
 	for unix in [1782043200.0, 1797897600.0, 2214183600.0]:
 		var sky: Dictionary = load(SOLAR).sky_at(unix, 51.4769, 0.0)
@@ -149,7 +172,20 @@ func test_a_sky_draws_its_system() -> void:
 	for b in sky.bodies():
 		names.append(b["body"].name)
 	assert_true("Venus" in names and "Saturn" in names, "the solar system by default")
+	assert_true("Io" in names and "Callisto" in names, "Jupiter's moons, which a narrow view shows")
 	assert_false("Phobos" in names, "less what could never show")
+	var far := []
+	for b in sky.bodies():
+		far.append(b["distance"])
+	var sorted_far := far.duplicate()
+	sorted_far.sort()
+	sorted_far.reverse()
+	assert_eq(far, sorted_far, "the farthest first, so the nearer is drawn over it")
+	sky.planet_size = 1.0
+	names.clear()
+	for b in sky.bodies():
+		names.append(b["body"].name)
+	assert_true("Io" in names and "Neptune" in names, "at their real size, what a telescope shows")
 	assert_false("Earth" in names or "Moon" in names, "but not the world underfoot or the moon")
 	sky.system = _made()
 	assert_gt(sky._now["moon_scale"], 0.0, "a world of one's own, with its moon")

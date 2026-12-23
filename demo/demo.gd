@@ -15,6 +15,8 @@ const PLACES := [["Greenwich", 51.48, 0.0, 0.0], ["Tromsø", 69.65, 18.96, 1.0],
 const GROUND := ["forrest_ground_01", 2.0]
 const POSTS := ["rough_wood", 0.6]
 const ROOF := ["weathered_brown_planks", 1.8]
+## The narrowest view_angle: a tenth of a degree, near what a small telescope shows of a planet.
+const MIN_VIEW := 0.1
 
 @onready var sun: DirectionalLight3D = $Sun
 @onready var camera: Camera3D = $Camera3D
@@ -32,11 +34,26 @@ const _UNSLID := [&"cloud_amount", &"cloud_height", &"mid_cloud_height", &"cirru
 var _unslid := {}
 var _yaw := 0.0
 var _pitch := 0.15
+## How tall the view is, degrees, as camera.fov. Godot's fov stops at 1, so a narrower view is a
+## frustum as narrow.
+var view_angle := 70.0:
+	set(degrees):
+		view_angle = clampf(degrees, MIN_VIEW, 179.0)
+		if not camera:
+			return
+		sky.view_angle = view_angle
+		if view_angle >= 1.0:
+			camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+			camera.fov = view_angle
+		else:
+			camera.set_frustum(2.0 * camera.near * tan(deg_to_rad(view_angle) * 0.5), Vector2.ZERO,
+				camera.near, camera.far)
 
 
 func _ready() -> void:
 	sky = $WorldEnvironment.environment.sky.sky_material
 	sky.sun_dir = SkyScript.sun_dir_of(sun)
+	view_angle = camera.fov
 
 	var field := _add_box(Vector3(FIELD, 1, FIELD), Vector3(0, -0.5, 0), _surface(GROUND))
 	field.set_shader_parameter("vary", true)
@@ -216,6 +233,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		# Turned as far for a drag as the view is wide: zoomed in, the sky moves with the finger
 		# as it does at the usual 70 degrees, rather than leaping across the narrow view.
-		var turn := 0.004 * tan(deg_to_rad(camera.fov) * 0.5) / tan(deg_to_rad(35.0))
+		var turn := 0.004 * tan(deg_to_rad(view_angle) * 0.5) / tan(deg_to_rad(35.0))
 		_yaw -= event.relative.x * turn
 		_pitch = clampf(_pitch - event.relative.y * turn, -1.4, 1.4)

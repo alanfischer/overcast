@@ -19,6 +19,7 @@ const MOON_DISTANCE := 384400.0
 const OBLIQUITY := 23.4393
 const _GM_SUN := 1.32712440018e11  # km³/s²
 const _GM_EARTH := 398600.4418
+const LIGHT_SPEED := 299792.458  # km/s
 
 ## km.
 @export_range(1.0, 1e8, 1.0, "or_greater", "suffix:km") var star_radius := SUN_RADIUS
@@ -142,8 +143,9 @@ func sky_at(unix: float, latitude: float, longitude: float, north := 0.0) -> Dic
 
 
 ## Every body but the home world and its first moon, as seen from the place at `unix`, each
-## {body, dir, size (angular radius, radians), magnitude, lit_from, pole}: the vectors unit, in
-## the star catalogue's frame (J2000 equatorial), where they keep still while the sky turns.
+## {body, dir, size (angular radius, radians), distance (km), magnitude, lit_from, pole}: the
+## vectors unit, in the star catalogue's frame (J2000 equatorial), where they keep still while
+## the sky turns.
 func bodies_at(unix: float, latitude: float, longitude: float) -> Array:
 	var d := _Ephemeris.days(unix)
 	var parents := _parents()
@@ -160,13 +162,16 @@ func bodies_at(unix: float, latitude: float, longitude: float) -> Array:
 	for b in parents:
 		if b == home_body or b == moon:
 			continue
-		var there := _place(b, d, parents, at)
-		var toward := there - eye
-		var dist := toward.length()
-		var lit := (-there).normalized()
+		# Where it was when the light now arriving left it: Jupiter's moons have gone a degree
+		# round by the time it gets here.
+		var dist := (_place(b, d, parents, at) - eye).length()
+		var then := _place(b, d - dist / LIGHT_SPEED / 86400.0, parents, {})
+		var toward := then - eye
+		dist = toward.length()
+		var lit := (-then).normalized()
 		out.append({"body": b, "dir": to_stars * (toward / dist),
-			"size": asin(minf(b.radius / dist, 1.0)),
-			"magnitude": magnitude(b, there.length(), dist, lit.angle_to(-toward)),
+			"size": asin(minf(b.radius / dist, 1.0)), "distance": dist,
+			"magnitude": magnitude(b, then.length(), dist, lit.angle_to(-toward)),
 			"lit_from": to_stars * lit, "pole": to_stars * b.pole()})
 	return out
 

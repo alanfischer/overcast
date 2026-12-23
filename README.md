@@ -81,8 +81,12 @@ switches, and a mode where showers come and go on their own.
 - **Planets, and worlds of your own**: the sky's `system` is an `OvercastSystem`, a star and the
   `OvercastBody` planets and moons round it, and `home`, the world it is seen from. The default,
   `solar_system.tres`, is the real one from Earth: Mercury to Neptune where they are (within a few
-  arcminutes of JPL's), as bright as they are, steady points that zoom into banded discs and
-  Saturn's rings; placed or not, they keep their places among the stars. Give it your own, or add
+  arcminutes of JPL's), as bright as they are, steady points that zoom into belted discs and
+  Saturn's rings, lanes and shadows, with Jupiter's four big moons round it; placed or not, they
+  keep their places among the stars. They are drawn as much larger than they are as the moon is,
+  or at their real size with `planet_size = 1`, as the web viewer does: zoomed to a tenth of a
+  degree they look as a small telescope shows them. Set `view_angle` to the camera's as it
+  zooms, and a narrow view shows fainter points, as a telescope gathers more light. Give it your own, or add
   to a copy: any body can be home, with its own `day`, `axial_tilt` (seasons) and moons, the first
   of them the sky's moon, sized by how near it is; others are drawn as lit discs with phases,
   bands and rings, and one in front of the sun eclipses it. Orbits are a resource's elements (a

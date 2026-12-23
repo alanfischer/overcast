@@ -95,7 +95,7 @@ $GODOT_HEAD_INCLUDE
 				<select id="planet" aria-label="Look at a planet"><option value="">Planet…</option></select>
 			</div>
 			<label for="fov" class="sub" style="display:block;margin-top:8px">Field of view <span id="fov-read" class="read"></span></label>
-			<input type="range" id="fov" min="5" max="110" step="1" value="70">
+			<input type="range" id="fov" min="0" max="1000" step="1" value="822">
 
 			<h2>Weather</h2>
 			<label class="check"><input type="checkbox" id="live" checked>
@@ -126,7 +126,8 @@ const AIM_PX = 90;
 const saved = (() => { try { return JSON.parse(localStorage.getItem('overcast-sky')) || {}; } catch { return {}; } })();
 const st = {
 	lat: null, lon: null, tz: null, unix: 0,
-	bearing: 0, pitch: 15, fov: saved.fov ?? 70, live: saved.live ?? true,
+	// A telescope's narrow view is for the moment: a fresh page opens no narrower than 5 degrees.
+	bearing: 0, pitch: 15, fov: Math.max(saved.fov ?? 70, 5), live: saved.live ?? true,
 	status: null,
 };
 let api = null;
@@ -287,7 +288,11 @@ $('planet').onchange = () => {
 	lookAt(st.status?.bodies.find((x) => x.name === $('planet').value));
 	$('planet').value = '';
 };
-$('fov').oninput = () => { st.fov = +$('fov').value; send.look(); drawAim(); };
+// The slider goes by ratio, so a tenth of a degree to 110 sits evenly along it.
+const FOV_MIN = 0.1, FOV_MAX = 110;
+const fovOf = (v) => FOV_MIN * Math.pow(FOV_MAX / FOV_MIN, v / 1000);
+const sliderOf = (f) => Math.round(1000 * Math.log(f / FOV_MIN) / Math.log(FOV_MAX / FOV_MIN));
+$('fov').oninput = () => { st.fov = fovOf(+$('fov').value); send.look(); drawAim(); };
 $('fov').onchange = remember;
 $('now').onclick = () => { st.unix = 0; send.time(); send.place(); showTime(); };
 function setMoment() { st.unix = unixOf($('date').value, +$('hour').value); send.time(); showTime(); }
@@ -301,8 +306,8 @@ $('save').onclick = () => api && api.save();
 const pointOf = (b) => ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(b / 22.5) % 16];
 function showLook() {
 	$('hud-look').innerHTML = `<b>${pointOf(st.bearing)}</b> ${Math.round(st.bearing)}° · ${Math.round(st.pitch)}° up`;
-	$('fov-read').textContent = `${Math.round(st.fov)}°`;
-	if (document.activeElement !== $('fov')) $('fov').value = st.fov;
+	$('fov-read').textContent = st.fov >= 10 ? `${Math.round(st.fov)}°` : st.fov >= 1 ? `${st.fov.toFixed(1)}°` : `${st.fov.toFixed(2)}°`;
+	if (document.activeElement !== $('fov')) $('fov').value = sliderOf(Math.min(Math.max(st.fov, FOV_MIN), FOV_MAX));
 }
 const PHASES = ['new', 'waxing crescent', 'first quarter', 'waxing gibbous', 'full', 'waning gibbous', 'last quarter', 'waning crescent'];
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

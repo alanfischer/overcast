@@ -7,7 +7,9 @@ extends SceneTree
 ## ecliptic of date. Poles: IAU WGCCRE 2015, J2000 right ascension and declination, taken the way
 ## each turns (right hand), so Venus' and Uranus' point south of the ecliptic. Sizes, albedos
 ## and masses: NASA's planetary fact sheets, but Mercury's albedo is the one its absolute
-## magnitude, -0.36, gives. Mars' moons: their mean orbits about Mars' equator.
+## magnitude, -0.36, gives. Mars' moons: their mean orbits about Mars' equator. Jupiter's four big
+## moons: JPL's mean elements on their Laplace planes (JUP365, epoch 2000 Jan 1.5 TDB), going round
+## at Meeus' sidereal rates (Astronomical Algorithms, ch. 44), their sizes and albedos NASA's.
 
 const Body = preload("res://addons/overcast/overcast_body.gd")
 const System = preload("res://addons/overcast/overcast_system.gd")
@@ -32,6 +34,19 @@ func _initialize() -> void:
 		69911.0, 317.8, 0.538, Color(0.96, 0.89, 0.76), 9.9259, 268.057, 64.495)
 	jupiter.corrections = Body.Corrections.JUPITER
 	jupiter.bands = 0.6
+	# a km, e, argument of periapsis, mean anomaly and node (all on the Laplace plane, the node from
+	# the plane's own on the ICRF equator), the plane's pole, years for the periapsis to go round,
+	# and degrees a day of longitude.
+	jupiter.moons.assign([
+		_laplace_moon("Io", [421800.0, 0.004, 49.1, 330.9, 0.0, 268.1, 64.5, 1.333, 203.4889499],
+			1821.6, 0.63, Color(1.0, 0.92, 0.62)),
+		_laplace_moon("Europa", [671100.0, 0.009, 45.0, 345.4, 184.0, 268.1, 64.5, 1.394, 101.3747188],
+			1560.8, 0.67, Color(1.0, 0.97, 0.9)),
+		_laplace_moon("Ganymede", [1070400.0, 0.001, 198.3, 324.8, 58.5, 268.2, 64.6, 68.301, 50.3176033],
+			2634.1, 0.43, Color(0.86, 0.82, 0.76)),
+		_laplace_moon("Callisto", [1882700.0, 0.007, 43.8, 87.4, 309.1, 268.7, 64.8, 277.921, 21.5710653],
+			2410.3, 0.22, Color(0.66, 0.6, 0.54)),
+	])
 	var saturn := _planet("Saturn", [113.6634, 2.38980e-5, 2.4886, 339.3939, 2.97661e-5, 9.55475, 0.055546, 316.9670, 0.0334442282],
 		58232.0, 95.2, 0.499, Color(0.96, 0.88, 0.68), 10.656, 40.589, 83.537)
 	saturn.corrections = Body.Corrections.SATURN
@@ -156,4 +171,45 @@ func _moon_of(planet: Resource, n: String, km: float, e: float, days: float, rad
 	m.day = days * 24.0
 	m.axial_tilt = planet.axial_tilt
 	m.tilt_toward = planet.tilt_toward
+	return m
+
+
+## A moon from mean elements on its Laplace plane (e: a km, eccentricity, argument of periapsis,
+## mean anomaly, node from the plane's node on the ICRF equator, the plane's pole right ascension
+## and declination, years for its periapsis to go round, degrees a day of longitude), laid in the
+## ecliptic as an OvercastBody wants it: in the plane, its longitude and periapsis measured from
+## where the plane rises through the ecliptic. The plane's tilt to its moon's own orbit, half a
+## degree at most for Jupiter's, is let go. JPL's epoch is a day and a half after Schlyter's, and
+## its frame J2000's: the node creeps on by precession as the planets' do.
+func _laplace_moon(n: String, e: Array, radius: float, albedo: float, color: Color) -> Resource:
+	var eq_to_ecl := Basis(Vector3.RIGHT, -deg_to_rad(System.OBLIQUITY))
+	var pole := eq_to_ecl * OvercastEphemeris.radec(e[5], e[6])
+	var x_eq := OvercastEphemeris.radec(e[5] + 90.0, 0.0)  # the plane's node on the equator
+	var lx := eq_to_ecl * x_eq
+	var ly := pole.cross(lx)
+	var node := Vector3(0.0, 0.0, 1.0).cross(pole).normalized()  # where it rises through the ecliptic
+	var in_plane := func(degrees: float) -> float:  # from the equator's node to from the ecliptic's
+		var v: Vector3 = lx * cos(deg_to_rad(degrees)) + ly * sin(deg_to_rad(degrees))
+		return rad_to_deg(atan2(v.dot(pole.cross(node)), v.dot(node)))
+	var apsis_rate: float = 360.0 / (e[7] * 365.25)
+	var lon0: float = in_plane.call(e[4] + e[2] + e[3]) - e[8] * 1.5
+	var peri0: float = in_plane.call(e[4] + e[2]) - apsis_rate * 1.5
+	var m: Resource = Body.new()
+	m.name = n
+	m.distance = e[0]
+	m.eccentricity = e[1]
+	m.inclination = rad_to_deg(acos(clampf(pole.z, -1.0, 1.0)))
+	m.node = fposmod(rad_to_deg(atan2(node.y, node.x)), 360.0)
+	m.node_rate = 1.3970 / 36525.0
+	m.periapsis = fposmod(peri0, 360.0)
+	m.periapsis_rate = apsis_rate
+	m.mean_anomaly = fposmod(lon0 - peri0, 360.0)
+	m.period = 360.0 / (e[8] - apsis_rate)
+	m.radius = radius
+	m.mass = 0.0
+	m.albedo = albedo
+	m.color = color
+	m.day = m.period * 24.0
+	m.axial_tilt = m.inclination
+	m.tilt_toward = fposmod(m.node - 90.0, 360.0)
 	return m

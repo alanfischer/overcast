@@ -9,6 +9,11 @@ const STAND := Vector3(0, 1.7, 8)
 const _REPORT := 0.25
 ## A moment further ahead than this has no satellite frame yet.
 const _FUTURE := 600.0
+## The widest view, degrees; the narrowest is the demo's MIN_VIEW, a tenth of a degree.
+const _MAX_VIEW := 120.0
+## Narrower than this, degrees, the view follows the stars as a telescope's drive does, or what
+## it is on drifts out of it in a minute or less as the sky turns.
+const _TRACK_BELOW := 5.0
 
 var demo: Node3D
 var sky: OvercastSky
@@ -22,6 +27,8 @@ var _since := 0.0
 var _touches := {}  # finger index: where it is
 var _pinch := 0.0  # the fingers' span at the last touch event
 var _pinching := false
+## Where the view points among the stars while it follows them (_TRACK_BELOW), or zero.
+var _tracked := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -32,6 +39,9 @@ func _ready() -> void:
 	demo.camera.position = STAND
 	sky = demo.sky
 	weather = demo.weather
+	# The planets as large as they are, so a narrow view shows them as a telescope would, with
+	# Jupiter's moons beside it.
+	sky.planet_size = 1.0
 	OvercastClouds.set_volumetric(true)
 	if not OS.has_feature("web"):
 		return
@@ -67,7 +77,8 @@ func _time(args: Array) -> void:
 func _look(args: Array) -> void:
 	demo._yaw = deg_to_rad(-float(args[0]))
 	demo._pitch = clampf(deg_to_rad(float(args[1])), -1.4, 1.4)
-	demo.camera.fov = clampf(float(args[2]), 5.0, 120.0)
+	demo.view_angle = clampf(float(args[2]), demo.MIN_VIEW, _MAX_VIEW)
+	_tracked = Vector3.ZERO
 
 
 ## [on]: the real weather, or a clear sky.
@@ -112,6 +123,7 @@ func _feed(kind: GDScript, label: String, on: bool) -> void:
 func _process(delta: float) -> void:
 	if _now and sky.placed:
 		sky.unix_time = Time.get_unix_time_from_system()
+	_track()
 	_since += delta
 	if _page == null or _since < _REPORT:
 		return
@@ -137,7 +149,7 @@ func _input(event: InputEvent) -> void:
 		_touches[event.index] = event.position
 		var span := _span()
 		if _pinch > 0.0 and span > 0.0:
-			demo.camera.fov = clampf(demo.camera.fov * _pinch / span, 5.0, 120.0)
+			_zoom(_pinch / span)
 		_pinch = span
 	elif event is InputEventMouseMotion and _pinching:
 		get_viewport().set_input_as_handled()
@@ -158,12 +170,33 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMagnifyGesture:
 		zoom = 1.0 / event.factor
 	if zoom > 0.0:
-		demo.camera.fov = clampf(demo.camera.fov * zoom, 5.0, 120.0)
+		_zoom(zoom)
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_tracked = Vector3.ZERO  # dragged: follow the stars from where it now points
+
+
+func _zoom(factor: float) -> void:
+	demo.view_angle = clampf(demo.view_angle * factor, demo.MIN_VIEW, _MAX_VIEW)
+
+
+## Narrow, the view turns with the stars: where it points among them stays put as the sky turns.
+func _track() -> void:
+	if demo.view_angle >= _TRACK_BELOW or not sky.placed:
+		_tracked = Vector3.ZERO
+		return
+	var to_stars := sky.star_basis()
+	var forward := Basis.from_euler(Vector3(demo._pitch, demo._yaw, 0.0)) * Vector3.FORWARD
+	if _tracked == Vector3.ZERO:
+		_tracked = to_stars * forward
+		return
+	var d := to_stars.transposed() * _tracked
+	demo._pitch = clampf(asin(clampf(d.y, -1.0, 1.0)), -1.4, 1.4)
+	demo._yaw = atan2(-d.x, -d.z)
 
 
 func _status() -> Dictionary:
 	var s := {"bearing": fposmod(-rad_to_deg(demo._yaw), 360.0), "pitch": rad_to_deg(demo._pitch),
-		"fov": demo.camera.fov, "placed": sky.placed, "lat": sky.latitude, "lon": sky.longitude, "unix": sky.unix_time, "live": _live,
+		"fov": demo.view_angle, "placed": sky.placed, "lat": sky.latitude, "lon": sky.longitude, "unix": sky.unix_time, "live": _live,
 		"sun": _sighting(sky.sun_dir_now()), "moon": _sighting(sky.moon_dir()),
 		"phase": sky.phase(), "notes": _notes.values()}
 	var bodies := []

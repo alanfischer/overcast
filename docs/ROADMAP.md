@@ -73,11 +73,15 @@ to a third party only when they agree).
   elements, and `home`, the world the sky is seen from. `solar_system.tres` is the real one,
   Schlyter's elements with Jupiter's, Saturn's and Uranus' perturbations, checked against JPL
   Horizons to 3'; magnitudes by size, albedo and phase.
-- Seen from Earth: the planets as steady points by magnitude, discs when zoomed in, Saturn's rings.
+- Seen from Earth: the planets as steady points by magnitude, discs when zoomed in, Jupiter's
+  belts and its four big moons (JPL's mean elements, to a third of its radius of Meeus'), Saturn's
+  rings with their lanes, the planet's shadow on them and theirs on it. `planet_size` 1 draws
+  them at their real size, for a telescope's narrow view; `view_angle` shows it fainter points.
 - Any body as home: its day (solar), axial tilt and pole turn the sky, its first moon is the sky's
   moon, sized by distance (none for a moonless world), the sun sized by the star and the distance.
   A moon whose day is its orbit keeps its planet hanging in its sky.
 - Not yet: the air of other worlds (Mars' butterscotch sky and blue sunsets), the light of a
-  bright neighbour on the ground, shadows on rings and of rings, surface maps, a moon of a moon,
+  bright neighbour on the ground, surface maps (Mars' markings, Jupiter's Great Red Spot where it
+  is), the shadows of Jupiter's moons crossing it, a moon of a moon,
   and unplaced skies keep planets among the stars rather than near the sun.
 
