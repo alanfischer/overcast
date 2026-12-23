@@ -10,6 +10,7 @@ extends SceneTree
 ## SATELLITE=1 lays NASA's infrared round PLACE at DATE and TIME as the cover map.
 ## SYSTEM=res://….tres for another planetary system; BODY=Venus looks at a planet or moon;
 ## PLANETS=1 draws the planets at their real size (OvercastSky.planet_size).
+## AURORA=1 turns the northern lights on that bright, KP=7 for a storm that strong (5).
 ## COVERMAP=png lays a cover map (OvercastSky.set_cover_map, north up) SPAN metres across (200 km).
 ##   godot --path . -s res://tools/screenshot.gd
 
@@ -33,6 +34,10 @@ func _run() -> void:
 			["TOWERING", "cloud_towering"], ["MOON", "moon_phase"]]:
 		if OS.get_environment(knob[0]) != "":
 			demo.sky.set(knob[1], float(OS.get_environment(knob[0])))
+	if OS.get_environment("AURORA") != "":
+		demo.sky.aurora = float(OS.get_environment("AURORA"))
+	if OS.get_environment("KP") != "":
+		demo.sky.aurora_kp = float(OS.get_environment("KP"))
 	if OS.get_environment("PLANETS") != "":
 		demo.sky.planet_size = float(OS.get_environment("PLANETS"))
 	if OS.get_environment("SYSTEM") != "":

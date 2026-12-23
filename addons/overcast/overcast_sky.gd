@@ -168,6 +168,24 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 		view_angle = v
 		RenderingServer.material_set_param(get_rid(), &"view_gain",
 			clampf(2.0 * log(40.0 / maxf(v, 0.01)) / log(10.0), 0.0, 5.0))
+@export_group("Aurora")
+## How bright the northern lights (the southern, south of the equator) are: 0 none, 1 a strong
+## display as the eye sees it, more as a camera's long exposure does. They are drawn at night only,
+## behind every cloud, where the auroral oval stands over the place (latitude, longitude) for a
+## storm as strong as aurora_kp: no forecast can say when they will come, so it is for the game or
+## the page to turn them on.
+@export_range(0.0, 4.0, 0.01, "or_greater") var aurora := 0.0:
+	set(v):
+		aurora = maxf(v, 0.0)
+		_sync_aurora()
+## How strong the geomagnetic storm is, as its planetary K index: 0 quiet, the oval round the pole
+## and the lights seen only in the far north; 5 a minor storm, low in the north from the northern
+## United States; 9 the greatest, overhead there and seen low in the north from the subtropics.
+## The stronger the storm, the more of its red and violet.
+@export_range(0.0, 9.0, 0.1) var aurora_kp := 5.0:
+	set(v):
+		aurora_kp = clampf(v, 0.0, 9.0)
+		_sync_aurora()
 @export_group("Scene light")
 ## The light this sky puts on a scene (scene_light) at the height of dusk and at full night.
 @export var dusk_light := DUSK_LIGHT
@@ -690,6 +708,81 @@ func _sync_light() -> void:
 		RenderingServer.material_set_param(get_rid(), &"moon_height", _moon_maps[1].get_rid())
 	_sync_air()
 	_sync_layer()
+	_sync_aurora()
+
+
+## The geomagnetic north pole, the centred dipole's (IGRF, 2025): latitude and longitude, degrees.
+## The auroral ovals ring it and its antipode.
+const MAGNETIC_POLE := Vector2(80.8, -72.7)
+## Earth's radius, and the height of a curtain's foot, km: for where it is seen.
+const _EARTH_KM := 6371.0
+const _AURORA_FOOT_KM := 100.0
+
+
+## Geomagnetic latitude at a place (degrees, north and east positive), the dipole's: negative
+## nearer the southern oval.
+static func magnetic_latitude(lat: float, lon: float) -> float:
+	var p := deg_to_rad(MAGNETIC_POLE.x)
+	var a := deg_to_rad(lat)
+	return rad_to_deg(asin(clampf(sin(a) * sin(p) + cos(a) * cos(p) * cos(deg_to_rad(lon - MAGNETIC_POLE.y)), -1.0, 1.0)))
+
+
+## The compass bearing (degrees clockwise from true north) from a place toward the geomagnetic pole
+## of its own hemisphere: the way its aurora lies.
+static func magnetic_bearing(lat: float, lon: float) -> float:
+	var south := magnetic_latitude(lat, lon) < 0.0
+	var p := deg_to_rad(-MAGNETIC_POLE.x if south else MAGNETIC_POLE.x)
+	var pl := deg_to_rad(MAGNETIC_POLE.y + 180.0 if south else MAGNETIC_POLE.y)
+	var a := deg_to_rad(lat)
+	var dl := pl - deg_to_rad(lon)
+	return fposmod(rad_to_deg(atan2(sin(dl) * cos(p), cos(a) * sin(p) - sin(a) * cos(p) * cos(dl))), 360.0)
+
+
+## The auroral oval's equatorward edge, geomagnetic degrees, in a storm of planetary K index `kp`
+## at magnetic local time `mlt` (hours): furthest from the pole just before magnetic midnight,
+## a few degrees nearer it toward dusk and dawn, nearer still by day (Feldstein's oval, roughly).
+static func aurora_edge_at(kp: float, mlt: float) -> float:
+	return 68.0 - 2.0 * kp + 2.5 * (1.0 - cos(TAU * (mlt - 23.0) / 24.0))
+
+
+## Magnetic local time here, hours: the sun's hour angle about the geomagnetic axis, midnight
+## when the place is on the far side of that axis from the sun.
+func magnetic_local_time() -> float:
+	var m := magnetic_latitude(latitude, longitude)
+	var b := magnetic_bearing(latitude, longitude)
+	if m < 0.0:  # toward the south pole's antipode, the north one is the other way
+		b += 180.0
+	var axis := (_Ephemeris.bearing(b, north) * cos(deg_to_rad(m)) + Vector3.UP * sin(deg_to_rad(m))).normalized()
+	var s := sun_dir_now()
+	var sp := s - axis * axis.dot(s)
+	var vp := Vector3.UP - axis * axis.dot(Vector3.UP)
+	if sp.length() < 1e-4 or vp.length() < 1e-4:
+		return 0.0
+	return fposmod(12.0 + rad_to_deg(atan2(axis.dot(sp.cross(vp)), sp.dot(vp))) / 15.0, 24.0)
+
+
+## Where the nearest curtain's foot is seen from here (world space, unit): low toward the pole when
+## the storm stays poleward, overhead under it, toward the equator past it.
+func aurora_dir() -> Vector3:
+	var m := absf(magnetic_latitude(latitude, longitude))
+	var toward := _Ephemeris.bearing(magnetic_bearing(latitude, longitude), north)
+	var d := deg_to_rad(aurora_edge_at(aurora_kp, magnetic_local_time()) + 0.35 - m)
+	var r := _EARTH_KM + _AURORA_FOOT_KM
+	return (toward * r * sin(d) + Vector3.UP * (r * cos(d) - _EARTH_KM)).normalized()
+
+
+func _sync_aurora() -> void:
+	if _now.is_empty():
+		return
+	var m := magnetic_latitude(latitude, longitude)
+	RenderingServer.material_set_param(get_rid(), &"aurora_amount", aurora * lerpf(0.5, 1.0, smoothstep(2.0, 9.0, aurora_kp)))
+	if aurora <= 0.0:
+		return
+	RenderingServer.material_set_param(get_rid(), &"aurora_north",
+		_Ephemeris.bearing(magnetic_bearing(latitude, longitude), north))
+	RenderingServer.material_set_param(get_rid(), &"aurora_lat", absf(m))
+	RenderingServer.material_set_param(get_rid(), &"aurora_edge", aurora_edge_at(aurora_kp, magnetic_local_time()))
+	RenderingServer.material_set_param(get_rid(), &"aurora_storm", aurora_kp / 9.0)
 
 
 ## Turns world space to the stars' frame (J2000 equatorial, the star catalogue's) now: where the

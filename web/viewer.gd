@@ -1,7 +1,7 @@
 extends Node
 ## The sky over a real place, in a browser: the demo's field under the weather Open-Meteo and NASA
 ## have for it, driven by the page around it (web/shell.html). The page calls window.overcastSky's
-## place, time, look, live and save; the sky answers through window.overcastStatus.
+## place, time, look, live, aurora and save; the sky answers through window.overcastStatus.
 
 const Demo = preload("res://demo/demo.tscn")
 const STAND := Vector3(0, 1.7, 8)
@@ -47,7 +47,7 @@ func _ready() -> void:
 		return
 	_page = JavaScriptBridge.get_interface("window")
 	var api: JavaScriptObject = JavaScriptBridge.create_object("Object")
-	for call in [["place", _place], ["time", _time], ["look", _look], ["live", _set_live], ["save", _save]]:
+	for call in [["place", _place], ["time", _time], ["look", _look], ["live", _set_live], ["aurora", _aurora], ["save", _save]]:
 		var cb := JavaScriptBridge.create_callback(call[1])
 		_callbacks.append(cb)
 		api[call[0]] = cb
@@ -91,6 +91,13 @@ func _set_live(args: Array) -> void:
 		weather.visibility = OvercastWeather.CLEAR_VISIBILITY
 		for key in [&"cloud_amount", &"mid_cloud_amount", &"cirrus_amount", &"cloud_towering"]:
 			sky.set(key, 0.0)
+
+
+## [brightness, Kp]: the northern lights as a storm that strong would show them, brightness 0 for
+## none. No forecast can say when they come, so the page leaves it to the person.
+func _aurora(args: Array) -> void:
+	sky.aurora_kp = float(args[1])
+	sky.aurora = float(args[0])
 
 
 func _save(_args: Array) -> void:
@@ -199,6 +206,10 @@ func _status() -> Dictionary:
 		"fov": demo.view_angle, "placed": sky.placed, "lat": sky.latitude, "lon": sky.longitude, "unix": sky.unix_time, "live": _live,
 		"sun": _sighting(sky.sun_dir_now()), "moon": _sighting(sky.moon_dir()),
 		"phase": sky.phase(), "notes": _notes.values()}
+	if sky.aurora > 0.0:
+		var a := _sighting(sky.aurora_dir())
+		a["kp"] = sky.aurora_kp
+		s["aurora"] = a
 	var bodies := []
 	for b in sky.bodies():
 		var d := _sighting(b["dir"])

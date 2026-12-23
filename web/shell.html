@@ -103,6 +103,14 @@ $GODOT_HEAD_INCLUDE
 			<p id="wx" class="sub read" style="white-space:normal;margin-top:6px"></p>
 			<div id="notes"></div>
 
+			<h2>Northern lights</h2>
+			<label class="check"><input type="checkbox" id="aurora">
+				<span>Show them as a geomagnetic storm this strong would. No forecast can say when they come, so they are yours to turn on.</span></label>
+			<label for="kp" class="sub" style="display:block;margin-top:8px">Storm <span id="kp-read" class="read"></span></label>
+			<input type="range" id="kp" min="0" max="9" step="0.5" value="5" aria-label="Geomagnetic storm strength, Kp">
+			<div class="row" style="margin-top:6px"><button data-at="aurora">Look at them</button></div>
+			<p id="aurora-where" class="sub read" style="white-space:normal;margin-top:6px"></p>
+
 			<h2>In the sky</h2>
 			<div class="bodies" id="bodies"></div>
 
@@ -128,13 +136,14 @@ const st = {
 	lat: null, lon: null, tz: null, unix: 0,
 	// A telescope's narrow view is for the moment: a fresh page opens no narrower than 5 degrees.
 	bearing: 0, pitch: 15, fov: Math.max(saved.fov ?? 70, 5), live: saved.live ?? true,
+	aurora: saved.aurora ?? false, kp: saved.kp ?? 5,
 	status: null,
 };
 let api = null;
 
 function remember() {
 	try {
-		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, fov: st.fov, live: st.live }));
+		localStorage.setItem('overcast-sky', JSON.stringify({ lat: st.lat, lon: st.lon, fov: st.fov, live: st.live, aurora: st.aurora, kp: st.kp }));
 	} catch {}
 	if (st.lat != null) history.replaceState(null, '', `#${st.lat.toFixed(4)},${st.lon.toFixed(4)},${Math.round(st.bearing)}`);
 }
@@ -180,10 +189,11 @@ const send = {
 	time: () => api && api.time(st.unix),
 	look: () => api && api.look(st.bearing, st.pitch, st.fov),
 	live: () => api && api.live(st.live),
+	aurora: () => api && api.aurora(st.aurora ? 1 : 0, st.kp),
 };
 window.overcastReady = (a) => {
 	api = a;
-	send.live(); send.time(); send.place(); send.look();
+	send.live(); send.time(); send.place(); send.look(); send.aurora();
 };
 // Turned to the sun or the moon once the sky stands at the place, unless a link named a bearing.
 let aiming = true, aimedAt = null;
@@ -281,6 +291,12 @@ document.querySelectorAll('[data-at]').forEach((b) => b.onclick = () => {
 	const s = st.status; if (!s) return;
 	stopFollowing();
 	if (b.dataset.at === 'up') { st.pitch = 80; send.look(); remember(); }
+	else if (b.dataset.at === 'aurora') {
+		// A little above the lowest curtain's foot, where its brightest light is.
+		if (!s.aurora) return;
+		st.bearing = s.aurora.az; st.pitch = Math.min(Math.max(s.aurora.alt + 12, 15), 80);
+		send.look(); drawAim(); remember();
+	}
 	else lookAt(s[b.dataset.at]);
 });
 $('planet').onchange = () => {
@@ -301,6 +317,17 @@ $('hour').oninput = setMoment;
 $('live').checked = st.live;
 $('live').onchange = () => { st.live = $('live').checked; send.live(); remember(); };
 $('save').onclick = () => api && api.save();
+// The planetary K index, and NOAA's name for a storm that strong.
+const STORMS = ['quiet', 'quiet', 'quiet', 'unsettled', 'active', 'G1, minor', 'G2, moderate', 'G3, strong', 'G4, severe', 'G5, extreme'];
+function showKp() {
+	$('kp-read').textContent = `Kp ${st.kp} (${STORMS[Math.floor(st.kp)]})`;
+}
+$('aurora').checked = st.aurora;
+$('kp').value = st.kp;
+showKp();
+$('aurora').onchange = () => { st.aurora = $('aurora').checked; send.aurora(); showKp(); remember(); };
+$('kp').oninput = () => { st.kp = +$('kp').value; send.aurora(); showKp(); };
+$('kp').onchange = remember;
 
 // ---- readouts ----
 const pointOf = (b) => ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(b / 22.5) % 16];
@@ -337,6 +364,11 @@ function showSky(s) {
 		wx += ` Satellite frame ${sat.toISOString().slice(11, 16)} UTC.`;
 	}
 	$('wx').textContent = wx;
+	const a = s.aurora;
+	$('aurora-where').textContent = !a || !s.placed ? '' : s.sun.alt > -8 ? 'They show once it is dark.' :
+		a.alt > 75 ? 'Their curtains hang overhead.' :
+		a.alt < 0 ? `Too far poleward to see their feet: only their tops, if anything, low toward ${pointOf(a.az)}.` :
+		`Their nearest curtain's foot stands about ${Math.round(a.alt)}° up toward ${pointOf(a.az)}.`;
 	$('notes').innerHTML = s.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('');
 }
 setInterval(showTime, 1000);
