@@ -93,6 +93,14 @@ switches, and a mode where showers come and go on their own.
   period, or one from the mass gone round). `demo/giant_moon.tres` is a moon of a ringed giant
   that keeps one face to it, so the giant hangs in its sky (`SYSTEM=res://demo/giant_moon.tres
   PLACE=20,150 BODY=Giant` in `tools/screenshot.gd`); `tools/make_systems.gd` writes both.
+- **Northern lights**, as an option: `aurora` (0 off, 1 a strong display as the eye sees it) and
+  `aurora_kp`, the storm's planetary K index, 0 to 9. The oval stands round the geomagnetic pole
+  where a storm that strong puts it, nearest the equator toward magnetic midnight, so from the
+  sky's `latitude` and `longitude` a minor storm (Kp 5) shows low in the north from the northern
+  United States and the greatest (Kp 9) overhead there: green curtains with a sharp foot near
+  100 km, rays down the field lines meeting at the magnetic zenith, red tops, and a violet fringe
+  in a strong storm. Drawn by night only, behind every cloud. No forecast can say when they come,
+  so turning them on is the game's (`AURORA=1 KP=7` in `tools/screenshot.gd`).
 - **Three layers of cloud**: the low layer (`cloud_amount`, `cloud_height`), a middle one
   (`mid_cloud_amount`, `mid_cloud_height`) and cirrus (`cirrus_amount`, `cirrus_height`), each on
   its own shell at its own real height, and each lit by the air at that height: after sunset the

@@ -142,6 +142,7 @@ uniform float cloud_dome_on = 0.0;
 #include "res://addons/overcast/shaders/clouds.gdshaderinc"
 #include "res://addons/overcast/shaders/atmosphere.gdshaderinc"
 #include "res://addons/overcast/shaders/color_space.gdshaderinc"
+#include "res://addons/overcast/shaders/aurora.gdshaderinc"
 
 const vec3 OVERCAST_LUMA = vec3(0.299, 0.587, 0.114);
 
@@ -1007,6 +1008,12 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	// Stars before clouds and sun, so both occlude them.
 	if (stars > 0.0 && storm < 1.0) {
 		col += overcast_stars(eye_dir, stars, sky_lum, gain) * (1.0 - storm);
+	}
+	// The aurora, far above every cloud: out with the stars, and only once it is dark enough to see.
+	// Not in the light the sky casts (clouds off): as faint as starlight on the ground, and dear.
+	if (clouds && aurora_amount > 0.0 && storm < 1.0) {
+		float aurora_seen = smoothstep(0.35, 0.85, night_amount) * (1.0 - 0.85 * overcast_drowned(sky_lum));
+		col += overcast_aurora(eye_dir, aurora_seen * (1.0 - storm));
 	}
 	float body_cover = 0.0;
 	// Not in the light the sky casts (clouds off): too small to light anything.
