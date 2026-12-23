@@ -5,10 +5,11 @@ extends SceneTree
 ## CLEARED=1 clears the sky over the settled weather; PLACE=lat,lon[,utc offset] and DATE=YYYY-MM-DD
 ## put the sky over a real place, TIME its local time, and POLE=1 looks at the celestial pole;
 ## MID=0.6 and CIRRUS=0.8 for the higher layers, MIDSHEET, CIRRUSSHEET, SHEET and TOWERING for their
-## kinds; LOOK=yaw,pitch in degrees for one view, FOV=20 to narrow any. FORECAST=1 takes the real
+## kinds; LOOK=yaw,pitch in degrees for one view, FOV=20 to narrow any (to 0.1). FORECAST=1 takes the real
 ## weather at PLACE from Open-Meteo, at DATE and TIME or now. VIS=300 for fog that thick (m).
 ## SATELLITE=1 lays NASA's infrared round PLACE at DATE and TIME as the cover map.
-## SYSTEM=res://….tres for another planetary system; BODY=Venus looks at a planet or moon.
+## SYSTEM=res://….tres for another planetary system; BODY=Venus looks at a planet or moon;
+## PLANETS=1 draws the planets at their real size (OvercastSky.planet_size).
 ## COVERMAP=png lays a cover map (OvercastSky.set_cover_map, north up) SPAN metres across (200 km).
 ##   godot --path . -s res://tools/screenshot.gd
 
@@ -32,6 +33,8 @@ func _run() -> void:
 			["TOWERING", "cloud_towering"], ["MOON", "moon_phase"]]:
 		if OS.get_environment(knob[0]) != "":
 			demo.sky.set(knob[1], float(OS.get_environment(knob[0])))
+	if OS.get_environment("PLANETS") != "":
+		demo.sky.planet_size = float(OS.get_environment("PLANETS"))
 	if OS.get_environment("SYSTEM") != "":
 		demo.sky.system = load(OS.get_environment("SYSTEM"))
 	if OS.get_environment("PLACE") != "":
@@ -82,7 +85,7 @@ func _run() -> void:
 			"high": [Vector3(0, 1.7, 8), 0.9, yaw]}
 	if OS.get_environment("MOONVIEW") != "":  # at the moon, through a lens this many degrees tall
 		var m: Vector3 = demo.sky.moon_dir()
-		demo.camera.fov = float(OS.get_environment("MOONVIEW"))
+		demo.view_angle = float(OS.get_environment("MOONVIEW"))
 		views = {"moon": [Vector3(0, 1.7, 8), asin(m.y), atan2(-m.x, -m.z)]}
 	if OS.get_environment("LOOK") != "":  # yaw and pitch in degrees (yaw 0 north, 90 west)
 		var look := OS.get_environment("LOOK").split_floats(",")
@@ -96,7 +99,7 @@ func _run() -> void:
 		var lat: float = deg_to_rad(demo.sky.latitude)
 		views = {"pole": [Vector3(0, 1.7, 8), absf(lat), 0.0 if lat >= 0.0 else PI]}
 	if OS.get_environment("FOV") != "":
-		demo.camera.fov = float(OS.get_environment("FOV"))
+		demo.view_angle = float(OS.get_environment("FOV"))
 	for name in views:
 		var v: Array = views[name]
 		demo._yaw = v[2]

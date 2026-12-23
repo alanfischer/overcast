@@ -92,6 +92,10 @@ uniform float sun_scale = 1.0;
 uniform float moon_scale = 1.0;
 uniform sampler2D body_data : filter_nearest, repeat_disable;
 uniform int body_count = 0;
+// How many magnitudes fainter than the eye alone the view shows points (OvercastSky.view_angle): a
+// narrow view is a telescope's, which gathers light enough to bring out Jupiter's moons, or stars
+// in moonlight, and darkens the sky between them.
+uniform float view_gain = 0.0;
 
 // Rain: 0 is the sky as configured, 1 a full storm — the deck closes over, its clouds go dark and
 // heavy, the sky behind them greys, and sun, moon and stars are lost. Everything is relative to
@@ -424,7 +428,7 @@ vec3 overcast_moon_ground(vec3 n, vec2 uv, vec2 dx, vec2 dy) {
 	return normalize(n - moon_bump * (rise_east * east + rise_north * north));
 }
 
-vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum) {
+vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum, float gain) {
 	// A sky still lit drowns them, the faint ones first.
 	float drowned = overcast_drowned(sky_lum);
 	float up = eye_dir.y;
@@ -449,8 +453,8 @@ vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum) {
 	vec3 col = mix(night_horizon_color, star_color, 0.5) * band * 0.22 * min(amount * 1.5, 1.0) * seen;
 
 	// The catalogue's stars (stars.res, tools/bake_stars.gd), down to the faintest the sky lets
-	// through: a moonless dark sky shows them all, to about magnitude 6.5.
-	float limit = overcast_star_limit(amount, drowned);
+	// through: a moonless dark sky shows them all, to about magnitude 6.5, as does a narrow view.
+	float limit = overcast_star_limit(amount, drowned) + gain;
 	ivec2 size = textureSize(star_catalogue, 0);
 	vec2 at = star_octahedral(dir) * vec2(size);
 	ivec2 home = ivec2(at);
@@ -467,13 +471,15 @@ vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum) {
 			}
 			vec3 sd = star_unoctahedral((vec2(tc) + (t.rg * 255.0 + 0.5) / 256.0) / vec2(size));
 			float d = length(dir - sd);
-			// The brightest a little larger, as glare makes them.
-			float r = mix(0.0006, 0.0022, smoothstep(5.0, -1.0, mag));
+			// The brightest a little larger, as glare makes them; a few pixels at most, as glare is
+			// the eye's and stays its size however narrow the view.
+			float r = min(mix(0.0006, 0.0022, smoothstep(5.0, -1.0, mag)), px * mix(1.5, 4.0, smoothstep(5.0, -1.0, mag)));
 			float rr = max(r, px * 0.9);
 			if (d >= rr) {
 				continue;
 			}
-			float bright = overcast_star_bright(mag, limit);
+			// A telescope's view brightens them as it gathers their light.
+			float bright = overcast_star_bright(mag - gain * 0.5, limit);
 			float bv = t.a * 255.0 / 100.0 - 0.5;
 			vec3 tint = mix(vec3(1.0, 0.78, 0.55), vec3(0.72, 0.84, 1.0), smoothstep(1.4, -0.1, bv));
 			float h = overcast_hash12(vec2(tc));
@@ -485,12 +491,59 @@ vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum) {
 	return col + lit * seen;
 }
 
+// A gas giant's face at `normal` (unit, in the frame of `pole`, toward its north, and `toward`, from
+// us to it), `amount` banded: the dark belts and bright zones laid out as Jupiter's are, belts
+// warm brown and their edges wavy, its poles greying. Saturn's, at less, are softer.
+vec3 overcast_belted(vec3 color, vec3 normal, vec3 pole, vec3 toward, float amount) {
+	vec3 meridian = -toward - pole * dot(-toward, pole);
+	meridian = length(meridian) > 1e-4 ? normalize(meridian) : normalize(cross(pole, vec3(1.0, 0.0, 0.0)));
+	float lon = atan(dot(normal, cross(pole, meridian)), dot(normal, meridian));
+	float lat = degrees(asin(clamp(dot(normal, pole), -1.0, 1.0)));
+	// Wavy edges, and finer festoons.
+	lat += (overcast_vnoise(vec2(lon * 3.0, lat * 0.15)) - 0.5) * 3.0 + (overcast_vnoise(vec2(lon * 11.0, lat * 0.6)) - 0.5) * 1.2;
+	// Centre, half-width, darkness: the north and south equatorial belts, the temperate belts and
+	// fainter ones further out.
+	const vec3 BELTS[6] = vec3[6](vec3(12.5, 6.0, 1.0), vec3(-14.0, 6.5, 0.9), vec3(27.0, 3.0, 0.35),
+		vec3(-29.0, 3.0, 0.3), vec3(37.0, 2.5, 0.2), vec3(-40.0, 2.5, 0.18));
+	float dark = 0.0;
+	for (int b = 0; b < 6; b++) {
+		dark = max(dark, BELTS[b].z * smoothstep(BELTS[b].y, BELTS[b].y * 0.55, abs(lat - BELTS[b].x)));
+	}
+	dark = max(dark, smoothstep(42.0, 70.0, abs(lat)) * 0.45);
+	dark *= 0.8 + 0.4 * overcast_vnoise(vec2(lon * 6.0, lat * 0.35));
+	vec3 belt = color * vec3(0.72, 0.58, 0.46);
+	vec3 polar = vec3(dot(color, vec3(0.3, 0.5, 0.2))) * 0.75;
+	vec3 tone = mix(belt, polar, smoothstep(40.0, 60.0, abs(lat)));
+	// The zones a little brighter than the colour given, the belts darker.
+	return mix(color * (1.0 + 0.12 * amount), tone, clamp(dark * amount * 1.25, 0.0, 1.0));
+}
+
+// How opaque and how bright a ring system is `span` of the way out from its inner edge to its
+// outer (0 to 1), laid out as Saturn's: the faint C ring, the bright B, the Cassini division, the A
+// ring and the Encke gap in it. `blur`: a pixel's share of the span, so gaps finer than a pixel
+// fill in rather than flicker.
+vec2 overcast_ring_lane(float span, float blur) {
+	float w = max(blur, 0.003);
+	float c = smoothstep(-w, w, span) * (1.0 - smoothstep(0.282 - w, 0.282 + w, span));
+	float b = smoothstep(0.282 - w, 0.282 + w, span) * (1.0 - smoothstep(0.694 - w, 0.694 + w, span));
+	float cassini = smoothstep(0.694 - w, 0.694 + w, span) * (1.0 - smoothstep(0.768 - w, 0.768 + w, span));
+	float a = smoothstep(0.768 - w, 0.768 + w, span) * (1.0 - smoothstep(1.0 - w, 1.0 + w, span));
+	float encke = 1.0 - (1.0 - smoothstep(0.003, 0.003 + w, abs(span - 0.955))) * smoothstep(0.0, 0.02, 0.006 / w);
+	// Fine ringlets, faded out where finer than a pixel.
+	float ringlets = 1.0 + (overcast_vnoise(vec2(span * 140.0, 0.5)) - 0.5) * 0.3 * (1.0 - smoothstep(0.002, 0.008, w));
+	float opacity = (c * mix(0.12, 0.22, span / 0.282) + b * mix(0.8, 1.0, smoothstep(0.282, 0.5, span))
+		+ cassini * 0.08 + a * 0.6 * encke) * ringlets;
+	float bright = c * 0.4 + b * 0.85 + cassini * 0.35 + a * 0.7;
+	return vec2(clamp(opacity, 0.0, 1.0), bright);
+}
+
 // The planets and moons over `col`, before the clouds: points as bright as their magnitude where
 // smaller than a pixel, lit discs, banded and ringed, where bigger. They are laid out in the stars'
 // frame, so star_basis turns them with the sky. `air_col` is the sky without its stars, what a
 // disc's night side shows; `amount` and `sky_lum` as overcast_stars takes them. `covered`: how
 // much a disc or ring stands in front of what is behind, the sun's disc included.
-vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float sky_lum, out float covered) {
+vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float sky_lum, float gain,
+		out float covered) {
 	float up = eye_dir.y;
 	covered = 0.0;
 	if (body_count == 0 || up < -0.02) {
@@ -499,7 +552,7 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 	vec3 dir = star_basis * eye_dir;
 	float px = max(length(fwidth(eye_dir)), 1e-5);
 	float drowned = overcast_drowned(sky_lum);
-	float limit = overcast_star_limit(amount, drowned);
+	float limit = overcast_star_limit(amount, drowned) + gain;
 	float low = 1.0 - smoothstep(0.0, 0.35, up);
 	float seen = smoothstep(-0.005, 0.01, up) * mix(1.0, 0.35, low);
 	// A point is lost in a lit sky as a star is: Venus shows through twilight, not the blue day.
@@ -507,7 +560,9 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 	float lit_by = mix(0.45, moon_energy, night_amount);
 	for (int i = 0; i < body_count; i++) {
 		vec4 at = texelFetch(body_data, ivec2(0, i), 0);
-		if (dot(dir, at.xyz) < cos(max(at.w, px * 3.0))) {
+		// By the chord rather than the angle's cosine, which a single float rounds to 1 for a
+		// planet at its real size.
+		if (length(dir - at.xyz) > max(at.w, px * 3.0)) {
 			continue;
 		}
 		vec4 look = texelFetch(body_data, ivec2(1, i), 0);
@@ -520,9 +575,13 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 		float disc_share = smoothstep(px * 0.6, px * 1.6, r);
 		if (disc_share < 1.0 && look.a < limit) {
 			float d = length(dir - at.xyz);
-			float rr = max(mix(0.0007, 0.0036, smoothstep(4.0, -4.5, look.a)), px * 0.9);
-			float bright = overcast_star_bright(look.a, limit);
-			vec3 core = look.rgb * min(bright * 2.5, 1.3) * smoothstep(rr, rr * 0.3, d);
+			float glow = smoothstep(4.0, -4.5, look.a);
+			float rr = max(min(mix(0.0007, 0.0036, glow), px * mix(1.5, 6.0, glow)), px * 0.9);
+			float bright = overcast_star_bright(look.a - gain * 0.5, limit);
+			// Narrow enough, a point is a disc not yet a pixel wide: as bright as that disc's light
+			// spread over the pixel, so it grows into the disc without a jump.
+			float spread = min(r * r / (px * px), 1.0) * 0.5 * lit_by;
+			vec3 core = look.rgb * max(min(bright * 2.5, 1.3), spread) * smoothstep(rr, rr * 0.3, d);
 			vec3 glare = look.rgb * min(bright, 20.0) * 0.012 * exp(-d / (rr * 2.0));
 			col += (core + glare) * point_seen * (1.0 - disc_share);
 			// In a lit sky, only what is well over the limit stays, as a faint speck a pixel wide
@@ -536,11 +595,22 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 		// Bigger: a ball lit from its sun.
 		vec2 q;
 		vec3 normal = overcast_ball(dir, at.xyz, r, q);
-		float face = (1.0 - smoothstep(1.0 - max(px / r, 0.02), 1.0, length(q))) * disc_share * seen;
-		float lat = dot(normal, pole.xyz);
-		float stripes = 0.5 + 0.5 * sin(lat * 19.0 + overcast_vnoise(vec2(lat * 7.0, 1.3)) * 3.0);
-		vec3 surface = look.rgb * (1.0 - lit_from.a * 0.4 * stripes);
-		vec3 day = surface * smoothstep(-0.03, 0.12, dot(normal, lit_from.xyz)) * 0.5 * lit_by;
+		float face = (1.0 - smoothstep(1.0 - max(px / r, 0.004), 1.0, length(q))) * disc_share * seen;
+		float bands = lit_from.a;
+		float cos_i = dot(normal, lit_from.xyz);
+		float cos_e = sqrt(max(1.0 - dot(q, q), 0.0));
+		vec3 surface = look.rgb;
+		float shade;
+		if (bands > 0.0) {
+			// A gas giant: belts and zones along its latitudes, dark toward the limb.
+			surface = overcast_belted(look.rgb, normal, pole.xyz, at.xyz, bands);
+			shade = sqrt(max(cos_i, 0.0)) * (0.55 + 0.45 * sqrt(cos_e)) * 1.15;
+		} else {
+			// Rock or cloud tops, lit as the moon is: flat to the limb when full.
+			shade = 2.0 * max(cos_i, 0.0) / (max(cos_i, 0.0) + cos_e + 1e-4);
+		}
+		shade *= smoothstep(-0.03, 0.12, cos_i);
+		vec3 day = surface * shade * 0.5 * lit_by;
 		// Rings: where the line of sight crosses the equator's plane, between their edges.
 		float ring = 0.0;
 		bool ring_behind = false;
@@ -550,20 +620,36 @@ vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float s
 			float facing = dot(at.xyz, pole.xyz);
 			vec3 across = (dir - at.xyz * dot(dir, at.xyz)) / sin(r);
 			float t = -dot(across, pole.xyz) / (abs(facing) > 1e-3 ? facing : 1e-3);
-			float rho = length(across + t * at.xyz);
-			float edge = max(px / r, 0.01);
+			vec3 on_ring = across + t * at.xyz;
+			float rho = length(on_ring);
+			float edge = max(px / r, 0.003);
+			float span = (rho - inner.r) / max(pole.w - inner.r, 1e-3);
+			vec2 lane = overcast_ring_lane(span, max(px / r, 0.002) / max(pole.w - inner.r, 1e-3));
 			ring = smoothstep(inner.r - edge, inner.r, rho) * (1.0 - smoothstep(pole.w - edge, pole.w, rho))
-				* rings.a * (0.7 + 0.3 * overcast_vnoise(vec2(rho * 14.0, 0.5))) * smoothstep(0.0, 0.03, abs(facing))
-				* disc_share * seen;
+				* rings.a * lane.x * smoothstep(0.0, 0.03, abs(facing)) * disc_share * seen;
 			ring_behind = t > 0.0;
-			// Lit on the face the sun is on; seen from the other, only what comes through.
-			ring_col = rings.rgb * mix(0.3, 1.0, step(0.0, -dot(lit_from.xyz, pole.xyz) * facing)) * lit_by;
+			// Lit on the face the sun is on; seen from the other, only what comes through. Dark
+			// where the planet's shadow falls across them.
+			float sunward = dot(on_ring, lit_from.xyz);
+			float shadowed = step(sunward, 0.0) * (1.0 - smoothstep(0.98, 1.02, length(on_ring - lit_from.xyz * sunward)));
+			ring_col = rings.rgb * lane.y * mix(0.3, 1.0, step(0.0, -dot(lit_from.xyz, pole.xyz) * facing)) * lit_by
+				* (1.0 - 0.95 * shadowed);
+			// And the rings' shadow across the ball, where the way to the sun crosses them.
+			float to_plane = dot(lit_from.xyz, pole.xyz);
+			if (abs(to_plane) > 1e-3) {
+				float s = -dot(normal, pole.xyz) / to_plane;
+				float h = length(normal + s * lit_from.xyz);
+				float h_span = (h - inner.r) / max(pole.w - inner.r, 1e-3);
+				float cast = step(0.0, s) * step(inner.r, h) * step(h, pole.w)
+					* overcast_ring_lane(h_span, 0.01).x * rings.a;
+				day *= 1.0 - 0.85 * cast;
+			}
 		}
 		// The rings and the night side hold back what is behind; the sky's own air is in front.
 		if (ring_behind) {
 			col = mix(col, air_col, ring * (1.0 - face)) + ring_col * ring * (1.0 - face);
 		}
-		col = mix(col, air_col + surface * 0.03, face) + day * face;
+		col = mix(col, air_col + surface * 0.01, face) + day * face;
 		if (!ring_behind) {
 			col = mix(col, air_col, ring) + ring_col * ring;
 		}
@@ -901,6 +987,7 @@ vec4 overcast_towers(vec3 eye_dir, vec3 cam, vec3 col) {
 // thick. `clouds` false skips the cloud layer, for a cheap pass such as a radiance cubemap.
 vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float storm_cover,
 		out float storm_body) {
+	float gain = view_gain;
 	OvercastLight L;
 	vec3 col = overcast_air(eye_dir, L);
 	vec3 sun = L.sun;
@@ -919,12 +1006,12 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	vec3 air_col = col;
 	// Stars before clouds and sun, so both occlude them.
 	if (stars > 0.0 && storm < 1.0) {
-		col += overcast_stars(eye_dir, stars, sky_lum) * (1.0 - storm);
+		col += overcast_stars(eye_dir, stars, sky_lum, gain) * (1.0 - storm);
 	}
 	float body_cover = 0.0;
 	// Not in the light the sky casts (clouds off): too small to light anything.
 	if (clouds && storm < 1.0) {
-		col = mix(col, overcast_bodies(eye_dir, col, air_col, stars, sky_lum, body_cover), 1.0 - storm);
+		col = mix(col, overcast_bodies(eye_dir, col, air_col, stars, sky_lum, gain, body_cover), 1.0 - storm);
 		body_cover *= 1.0 - storm;
 	}
 

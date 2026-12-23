@@ -151,6 +151,23 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 		system = v
 		_bodies_for = []
 		_moved()
+## How many times their real size the planets and their moons are drawn: 1 as they are, so that it
+## takes a telescope's narrow view to see them as discs, and Jupiter's moons stand clear of it; 0
+## as much larger than they are as the moon is drawn (moon_size), so a giant neighbour looms as
+## the moon does.
+@export_range(0.0, 20.0, 0.1, "or_greater") var planet_size := 0.0:
+	set(v):
+		planet_size = v
+		_bodies_for = []
+		_moved()
+## How tall the camera's view is, degrees. Narrower than 40, it is a telescope's, which shows
+## fainter points than the eye alone: Jupiter's moons, and stars in moonlight or twilight. Set it as
+## the camera zooms; the sky cannot see the camera itself.
+@export_range(0.01, 179.0, 0.01) var view_angle := 70.0:
+	set(v):
+		view_angle = v
+		RenderingServer.material_set_param(get_rid(), &"view_gain",
+			clampf(2.0 * log(40.0 / maxf(v, 0.01)) / log(10.0), 0.0, 5.0))
 @export_group("Scene light")
 ## The light this sky puts on a scene (scene_light) at the height of dusk and at full night.
 @export var dusk_light := DUSK_LIGHT
@@ -675,8 +692,14 @@ func _sync_light() -> void:
 	_sync_layer()
 
 
+## Turns world space to the stars' frame (J2000 equatorial, the star catalogue's) now: where the
+## sky has turned to.
+func star_basis() -> Basis:
+	return _now["stars"]
+
+
 ## The planets and moons, where they stand now, world space: each {body, dir, size (angular
-## radius, radians), magnitude, lit_from, pole}, the nearest and brightest first.
+## radius, radians), distance (km), magnitude, lit_from, pole}, the farthest first.
 func bodies() -> Array:
 	var to_world := (_now["stars"] as Basis).transposed()
 	return _bodies.map(func(b: Dictionary) -> Dictionary:
@@ -696,7 +719,7 @@ func _sync_bodies() -> void:
 	var sys := _system()
 	var unix := unix_time
 	var key := [sys, placed, floorf(unix / 10.0) if placed else date, latitude, longitude,
-		_float_param(&"moon_size")]
+		_float_param(&"moon_size"), planet_size]
 	if key == _bodies_for:
 		return
 	_bodies_for = key
@@ -705,10 +728,12 @@ func _sync_bodies() -> void:
 		var at := sys.sky_at(noon, 0.0, 0.0)
 		_unplaced_scales = {"sun_scale": at.get("sun_scale", 1.0), "moon_scale": at.get("moon_scale", 1.0)}
 		unix = noon
-	# Drawn as the moon is, so a moon as big as Earth's looks it; what can never show is dropped.
-	var scale := _float_param(&"moon_size") / (_System.MOON_RADIUS / _System.MOON_DISTANCE)
+	# Drawn as the moon is, so a moon as big as Earth's looks it, or planet_size times as they are;
+	# what can never show, too faint and too small even a tenth of a degree across, is dropped.
+	var scale := planet_size if planet_size > 0.0 \
+		else _float_param(&"moon_size") / (_System.MOON_RADIUS / _System.MOON_DISTANCE)
 	_bodies = sys.bodies_at(unix, latitude if placed else 0.0, longitude if placed else 0.0).filter(
-		func(b: Dictionary) -> bool: return b["magnitude"] < 7.0 or b["size"] * scale > 2e-5)
+		func(b: Dictionary) -> bool: return b["magnitude"] < 7.0 or b["size"] * scale > 2e-6)
 	for b in _bodies:
 		for k in ["dir", "lit_from", "pole"]:
 			b[k] = _galaxy_turn * b[k]
@@ -718,6 +743,8 @@ func _sync_bodies() -> void:
 			return (100.0 if a["size"] * scale > 0.001 else 0.0) - a["magnitude"] \
 				> (100.0 if b["size"] * scale > 0.001 else 0.0) - b["magnitude"])
 		_bodies.resize(MAX_BODIES)
+	# The farthest first, so a moon passes in front of its planet, or behind it.
+	_bodies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["distance"] > b["distance"])
 	if DisplayServer.get_name() == "headless":
 		return
 	var data := PackedFloat32Array()

@@ -130,6 +130,86 @@ moons = Array[Resource]([SubResource("Resource_8od26"), SubResource("Resource_2u
 
 [sub_resource type="Resource" id="Resource_gylrd"]
 script = ExtResource("1_s7n8t")
+name = "Io"
+distance = 421800.0
+eccentricity = 0.004
+inclination = 2.205667600452937
+node = 338.23005535312495
+periapsis = 68.03118418063735
+mean_anomaly = 26.77568591430662
+period = 1.775589678402533
+node_rate = 3.824777549623545e-05
+periapsis_rate = 0.739404563666584
+radius = 1821.6
+mass = 0.0
+albedo = 0.63
+color = Color(1, 0.92, 0.62, 1)
+day = 42.61415228166079
+axial_tilt = 2.205667600452937
+tilt_toward = 248.23005535312495
+
+[sub_resource type="Resource" id="Resource_qvur5"]
+script = ExtResource("1_s7n8t")
+name = "Europa"
+distance = 671100.0
+eccentricity = 0.009
+inclination = 2.205667600452937
+node = 338.23005535312495
+periapsis = 247.97971746477913
+mean_anomaly = 194.39850037213768
+period = 3.5761233041071097
+node_rate = 3.824777549623545e-05
+periapsis_rate = 0.7070489837643877
+radius = 1560.8
+mass = 0.0
+albedo = 0.67
+color = Color(1, 0.97, 0.9, 1)
+day = 85.82695929857063
+axial_tilt = 2.205667600452937
+tilt_toward = 248.23005535312495
+
+[sub_resource type="Resource" id="Resource_sllxq"]
+script = ExtResource("1_s7n8t")
+name = "Ganymede"
+distance = 1070400.0
+eccentricity = 0.001
+inclination = 2.096951854884875
+node = 338.39452159499353
+periapsis = 276.74459509817177
+mean_anomaly = 249.34523857555567
+period = 7.156606251124779
+node_rate = 3.824777549623545e-05
+periapsis_rate = 0.014430627419328509
+radius = 2634.1
+mass = 0.0
+albedo = 0.43
+color = Color(0.86, 0.82, 0.76, 1)
+day = 171.7585500269947
+axial_tilt = 2.096951854884875
+tilt_toward = 248.39452159499353
+
+[sub_resource type="Resource" id="Resource_tn66n"]
+script = ExtResource("1_s7n8t")
+name = "Callisto"
+distance = 1882700.0
+eccentricity = 0.007
+inclination = 1.8401558353330747
+node = 342.49338352141865
+periapsis = 9.216507340184153
+mean_anomaly = 55.04872168407006
+period = 16.69176700873871
+node_rate = 3.824777549623545e-05
+periapsis_rate = 0.0035464260828348936
+radius = 2410.3
+mass = 0.0
+albedo = 0.22
+color = Color(0.66, 0.6, 0.54, 1)
+day = 400.6024082097291
+axial_tilt = 1.8401558353330747
+tilt_toward = 252.49338352141865
+
+[sub_resource type="Resource" id="Resource_gesed"]
+script = ExtResource("1_s7n8t")
 name = "Jupiter"
 distance = 778291898.1889919
 eccentricity = 0.048498
@@ -149,8 +229,9 @@ bands = 0.6
 day = 9.9259
 axial_tilt = 2.216731678717497
 tilt_toward = 247.82458371528918
+moons = Array[Resource]([SubResource("Resource_gylrd"), SubResource("Resource_qvur5"), SubResource("Resource_sllxq"), SubResource("Resource_tn66n")])
 
-[sub_resource type="Resource" id="Resource_qvur5"]
+[sub_resource type="Resource" id="Resource_vcrqg"]
 script = ExtResource("1_s7n8t")
 name = "Saturn"
 distance = 1429370255.0708249
@@ -174,7 +255,7 @@ day = 10.656
 axial_tilt = 28.052181293545857
 tilt_toward = 79.5275158836032
 
-[sub_resource type="Resource" id="Resource_sllxq"]
+[sub_resource type="Resource" id="Resource_kofuh"]
 script = ExtResource("1_s7n8t")
 name = "Uranus"
 distance = 2869542972.3848968
@@ -192,10 +273,10 @@ mass = 14.5
 albedo = 0.488
 color = Color(0.72, 0.9, 0.95, 1)
 day = 17.24
-axial_tilt = 97.72180731382568
+axial_tilt = 97.72180731382569
 tilt_toward = 77.64667900715061
 
-[sub_resource type="Resource" id="Resource_tn66n"]
+[sub_resource type="Resource" id="Resource_sp7vj"]
 script = ExtResource("1_s7n8t")
 name = "Neptune"
 distance = 4496651692.946981
@@ -217,4 +298,4 @@ tilt_toward = 319.2350761883008
 
 [resource]
 script = ExtResource("2_8cc7t")
-bodies = Array[ExtResource("1_s7n8t")]([SubResource("Resource_f3p4u"), SubResource("Resource_xy6o4"), SubResource("Resource_dyemm"), SubResource("Resource_bmhmg"), SubResource("Resource_gylrd"), SubResource("Resource_qvur5"), SubResource("Resource_sllxq"), SubResource("Resource_tn66n")])
+bodies = Array[ExtResource("1_s7n8t")]([SubResource("Resource_f3p4u"), SubResource("Resource_xy6o4"), SubResource("Resource_dyemm"), SubResource("Resource_bmhmg"), SubResource("Resource_gesed"), SubResource("Resource_vcrqg"), SubResource("Resource_kofuh"), SubResource("Resource_sp7vj")])
