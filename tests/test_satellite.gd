@@ -122,6 +122,28 @@ func test_clear_says_nothing_of_a_deck_too_low_to_see() -> void:
 		16.0 / 6.5, 0.1, "clear ground as warm as the air: 16 C under it")
 
 
+func test_a_frame_clear_all_over_clears_low_cloud_unless_a_deck_is_forecast() -> void:
+	var map: Array = preload("res://addons/overcast/overcast_satellite_colors.gd").colormap()
+	# A clear evening over Spearfish: no cloud anywhere in the frame, the ground's hills and
+	# valleys a few degrees apart.
+	var frame := Image.create(20, 20, false, Image.FORMAT_RGBA8)
+	for y in 20:
+		for x in 20:
+			frame.set_pixel(x, y, Color8(150, 150, 150) if (x + y) % 2 == 0 else Color8(160, 160, 160))
+	var open := Satellite.cover_from(frame, map, 2.0)
+	assert_eq(open.get_pixel(5, 5).r, 0.0, "clear")
+	assert_eq(open.get_pixel(5, 5).b, 0.0, "and sure of it down to the ground: the forecast's scattered low cloud goes")
+	var under := Satellite.cover_from(frame, map, 2.0, {}, 1.0)
+	assert_almost_eq(under.get_pixel(5, 5).b * Satellite.COVER_TOP_KM, 18.0 / 6.5, 0.1,
+		"under a forecast deck, which may be stratus as warm as the ground, no lower than a top can read")
+	for y in 4:
+		for x in 20:
+			frame.set_pixel(x, y, Color8(197, 197, 197))  # a -19 C bank over a fifth of it
+	var banked := Satellite.cover_from(frame, map, 2.0)
+	assert_eq(banked.get_pixel(5, 15).b, under.get_pixel(5, 5).b,
+		"a frame with cloud in it says nothing of layers too low to read, as before")
+
+
 func test_a_deck_over_the_whole_frame_is_cloud() -> void:
 	var map := Satellite.parse_colormap(XML)
 	var frame := Image.create(8, 8, false, Image.FORMAT_RGBA8)

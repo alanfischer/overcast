@@ -7,7 +7,9 @@ extends Node
 ## Under a top it has no say, so a forecast's lower layers stay there. It reads by the weather's
 ## `temperature`, the air at the ground. Fog and low cloud as warm as the ground are lost to it,
 ## so clear ground says nothing of layers too low for a top there to read as cloud: those keep
-## what the forecast says, and a winter stratus deck it cannot see stays.
+## what the forecast says, and a winter stratus deck it cannot see stays. A frame with no cloud
+## anywhere in it is the exception: the forecast's scattered low cloud is not there either, and
+## only a deck the forecast has stays.
 ## 2 km pixels: overhead that is one or two, so mostly it places the banks and gaps toward the
 ## horizon. GOES-East, GOES-West and Himawari see the
 ## Americas, the Pacific and East Asia; Europe, Africa and India are out of their sight.
@@ -52,6 +54,17 @@ const _DECKED := Vector2(0.4, 0.6)
 ## °C under the air below which, under a deck, what reads clear may be cloud, and above which it
 ## is ground.
 const _GROUND_SURE := Vector2(6.0, 1.0)
+## Share of a frame's pixels reading even a little cloud (_SOME) under which it is open, all of
+## it clear ground, and over which it is not: a frame that sees no cloud anywhere over 200 km
+## sees none over the place either, however low, unless a forecast's deck says otherwise.
+const _OPEN := Vector2(0.01, 0.05)
+const _SOME := 0.25
+## °C the frame's warm tenth stands over its cold tenth under which its ground reads too even to be
+## ground, and over which it is: clear ground over 200 km shows its hills and valleys, the top of
+## one deck over it all does not.
+const _GROUND_TEXTURE := Vector2(1.5, 3.0)
+## How far the forecast's low deck moves before a frame is read again under it.
+const _DECK_CHANGE := 0.25
 ## Pixels each way a frame is softened over.
 const _SOFTEN := 3
 ## °C the air cools per km up, and the km of a top at the map's green and blue 1 (the shader's
@@ -81,6 +94,7 @@ var _busy := false
 var _asked := []  # the place and frame last fetched for
 var _at := Vector2.INF  # the place the frames are for
 var _retry_at := -INF
+var _deck := 0.0  # the forecast's low deck the frame laid was read under
 
 
 func _ready() -> void:
@@ -106,6 +120,8 @@ func _process(_delta: float) -> void:
 		_retry_at = -INF
 	if _busy:
 		return
+	if frame != 0 and absf(_deck_of(w) - _deck) > _DECK_CHANGE:
+		_asked = []  # read again: an open frame clears a low layer only where no deck is forecast
 	var now := Time.get_unix_time_from_system()
 	var asked := [place, frame_time(sky.unix_time, now)]
 	if asked != _asked and now >= _retry_at:
@@ -114,6 +130,12 @@ func _process(_delta: float) -> void:
 
 func _target() -> OvercastWeather:
 	return weather if weather else get_parent() as OvercastWeather
+
+
+## How far the weather's forecast spreads its low cloud into a deck (OvercastConditions.low_sheet);
+## 0 without one.
+static func _deck_of(w: OvercastWeather) -> float:
+	return w.conditions.low_sheet if w.conditions else 0.0
 
 
 ## The frame to show at `t`: the last at or before it, and none newer than is published by `now`.
@@ -155,7 +177,9 @@ func _fetch(w: OvercastWeather, place: Vector2, want: int) -> void:
 				# Off the main thread: a frame's colours take a good part of a frame to read.
 				var out := [null]
 				var air := w.temperature
-				var task := WorkerThreadPool.add_task(func() -> void: out[0] = cover_from(img, _colormap, air, _colors))
+				var deck := _deck_of(w)
+				_deck = deck
+				var task := WorkerThreadPool.add_task(func() -> void: out[0] = cover_from(img, _colormap, air, _colors, deck))
 				while not WorkerThreadPool.is_task_completed(task):
 					await get_tree().process_frame
 				WorkerThreadPool.wait_for_task_completion(task)
@@ -266,9 +290,12 @@ static func _blurred(field: PackedFloat32Array, w: int, h: int, radius: int) -> 
 ## cloud here (both COVER_TOP_KM at 1, by the lapse rate from the air): what reads clear says
 ## nothing of layers under that. Alpha the say: none where the frame holds nothing, and little,
 ## in a frame mostly under cloud, where clear reads colder than the ground would. Each reading is
-## softened over a few pixels round it, so a deck's gaps close softly. Null if it holds next to
-## nothing.
-static func cover_from(frame_image: Image, colormap: Array, air: float, cache := {}) -> Image:
+## softened over a few pixels round it, so a deck's gaps close softly. A frame that reads no cloud
+## anywhere is open: its clear says what it says down to the ground, save under a deck the
+## forecast has (`deck`, its low layer's sheet), which may be stratus as warm as the ground.
+## Null if it holds next to nothing.
+static func cover_from(frame_image: Image, colormap: Array, air: float, cache := {},
+		deck := 0.0) -> Image:
 	frame_image.convert(Image.FORMAT_RGBA8)
 	var data := frame_image.get_data()
 	var n := frame_image.get_width() * frame_image.get_height()
@@ -291,12 +318,12 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 	var clear := maxf(warm, night)
 	# A top lower than this is too warm to tell from the ground: clear here may be a low deck.
 	var lowest := minf(_CLOUD_COLDER.y + air - clear, _CLOUD_UNDER_NIGHT.y + air - night)
-	var seen := int(clampf(lowest / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * 255.0)
 	var w := frame_image.get_width()
 	var h := frame_image.get_height()
 	var clouds := PackedFloat32Array()
 	clouds.resize(n)
 	var cloudy := 0
+	var some := 0
 	for i in n:
 		var c := temps[i]
 		if is_nan(c):
@@ -305,6 +332,15 @@ static func cover_from(frame_image: Image, colormap: Array, air: float, cache :=
 			smoothstep(_CLOUD_UNDER_NIGHT.x, _CLOUD_UNDER_NIGHT.y, night - c))
 		if clouds[i] >= 0.5:
 			cloudy += 1
+		if clouds[i] >= _SOME:
+			some += 1
+	# Nothing reads as cloud anywhere in a frame that shows the ground's lie: low cloud the
+	# forecast scatters about is not there, though too low for a top there to read, and clear
+	# says so to the ground.
+	var open := (1.0 - smoothstep(_OPEN.x, _OPEN.y, float(some) / known.size())) \
+		* smoothstep(_GROUND_TEXTURE.x, _GROUND_TEXTURE.y, warm - known[int(known.size() * 0.1)]) \
+		* (1.0 - deck)
+	var seen := int(clampf(lowest / _LAPSE / COVER_TOP_KM, 0.0, 1.0) * (1.0 - open) * 255.0)
 	# In a frame mostly under cloud, what reads clear but is colder than ground under the air
 	# would be may be a deck as warm as its top: it has less say, and the forecast more. Ground
 	# near the air's warmth is clear ground.
