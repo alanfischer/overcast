@@ -186,6 +186,13 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 	set(v):
 		aurora_kp = clampf(v, 0.0, 9.0)
 		_sync_aurora()
+## How much of their light the northern lights cast on the scene, through the sky's radiance (its
+## ambient light and reflections): 0 none, 1 as much as is drawn. A strong display does light the
+## ground, faintly; it costs drawing them into the radiance cubemap too.
+@export_range(0.0, 4.0, 0.01, "or_greater") var aurora_light := 0.0:
+	set(v):
+		aurora_light = maxf(v, 0.0)
+		_sync_aurora()
 @export_group("Scene light")
 ## The light this sky puts on a scene (scene_light) at the height of dusk and at full night.
 @export var dusk_light := DUSK_LIGHT
@@ -776,6 +783,7 @@ func _sync_aurora() -> void:
 		return
 	var m := magnetic_latitude(latitude, longitude)
 	RenderingServer.material_set_param(get_rid(), &"aurora_amount", aurora * lerpf(0.5, 1.0, smoothstep(2.0, 9.0, aurora_kp)))
+	RenderingServer.material_set_param(get_rid(), &"aurora_cast", aurora_light)
 	if aurora <= 0.0:
 		return
 	RenderingServer.material_set_param(get_rid(), &"aurora_north",

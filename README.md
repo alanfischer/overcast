@@ -99,7 +99,8 @@ switches, and a mode where showers come and go on their own.
   sky's `latitude` and `longitude` a minor storm (Kp 5) shows low in the north from the northern
   United States and the greatest (Kp 9) overhead there: green curtains with a sharp foot near
   100 km, rays down the field lines meeting at the magnetic zenith, red tops, and a violet fringe
-  in a strong storm. Drawn by night only, behind every cloud. No forecast can say when they come,
+  in a strong storm. Drawn by night only, behind every cloud; `aurora_light` (0 off, 1 as much as
+  is drawn) has them light the scene through the sky's radiance. No forecast can say when they come,
   so turning them on is the game's (`AURORA=1 KP=7` in `tools/screenshot.gd`).
 - **Three layers of cloud**: the low layer (`cloud_amount`, `cloud_height`), a middle one
   (`mid_cloud_amount`, `mid_cloud_height`) and cirrus (`cirrus_amount`, `cirrus_height`), each on

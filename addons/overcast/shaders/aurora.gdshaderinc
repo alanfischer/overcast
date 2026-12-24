@@ -19,6 +19,8 @@
 
 // How bright the aurora is, 0 for none; the night and the clouds do the rest.
 uniform float aurora_amount : hint_range(0.0, 4.0) = 0.0;
+// How much of its light it casts on the scene (the sky's radiance), 0 none to 1 as much as is drawn.
+uniform float aurora_cast : hint_range(0.0, 4.0) = 0.0;
 // The world's way toward the geomagnetic pole of this hemisphere, level.
 uniform vec3 aurora_north = vec3(0.0, 0.0, -1.0);
 // Geomagnetic latitude here, degrees from the equator toward that pole.

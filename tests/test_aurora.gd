@@ -58,3 +58,7 @@ func test_off_until_turned_on() -> void:
 	assert_eq(sky.aurora_kp, 9.0, "Kp stops at 9")
 	sky.aurora = -1.0
 	assert_eq(sky.aurora, 0.0, "and the brightness at 0")
+	assert_eq(sky.aurora_light, 0.0, "nor any light from it")
+	sky.aurora_light = -1.0
+	assert_eq(sky.aurora_light, 0.0, "which stops at 0 too")
+	assert_eq(SkyScript.new({"aurora_light": 0.5}).aurora_light, 0.5, "set as the sky is made, too")
