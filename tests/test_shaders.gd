@@ -3,7 +3,7 @@ extends "res://tests/suite.gd"
 ## or nothing, and says so only in the log.
 
 const SHADERS := {
-	"res://addons/overcast/shaders/sky.gdshader": ["zenith_color", "storm", "snowy", "flash_color", "cloud_amount",
+	"res://addons/overcast/shaders/sky.gdshader": ["zenith_color", "storm", "snowy", "flash_color", "cloud_amount", "night_cloud_light",
 		"aurora_amount", "aurora_north", "aurora_lat", "aurora_edge", "aurora_storm", "aurora_cast"],
 	"res://addons/overcast/shaders/rain.gdshader": ["color", "box", "fall_speed", "fallen", "wind", "drift", "haze_density"],
 	"res://addons/overcast/shaders/snow.gdshader": ["color", "box", "fallen", "drift", "haze_density", "flake_size", "opacity", "flash"],

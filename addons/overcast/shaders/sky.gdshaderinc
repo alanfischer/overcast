@@ -93,6 +93,10 @@ uniform float moon_relief = 0.0115;
 // moon's size in the sky.
 uniform float moon_bump : hint_range(0.0, 20.0) = 4.0;
 uniform float night_stars : hint_range(0.0, 1.0) = 0.7;
+// How pale the clouds are under a full moon: the share of white in them over night_horizon_color. It
+// is mixed in the renderer's own space, so the RD renderers, in linear, show the same share far
+// brighter than gl_compatibility: 0.1 on the one is about what 0.35 is on the other.
+uniform float night_cloud_light : hint_range(0.0, 1.0) = 0.35;
 // The sun's and moon's sizes against sun_size and moon_size, by how near they are (0: no moon), and
 // the planets and moons (OvercastSky._sync_bodies lays them out).
 uniform float sun_scale = 1.0;
@@ -788,7 +792,7 @@ vec3 overcast_air(vec3 eye_dir, out OvercastLight L) {
 	vec3 gnd = ground_color * mix(1.0, 0.15, night_amount);
 	vec3 sun_col = mix(mix(sun_color, dusk_color * 1.3, dusk_amount), moon_color, night_amount);
 	// Cloud by night is as pale as the moon lights it.
-	vec3 cloud_col = mix(cloud_color, mix(night_horizon_color, vec3(1.0), 0.35) * mix(0.5, 1.0, moonlight), night_amount);
+	vec3 cloud_col = mix(cloud_color, mix(night_horizon_color, vec3(1.0), night_cloud_light) * mix(0.5, 1.0, moonlight), night_amount);
 	float stars = max(star_amount, night_stars * night_amount);
 	vec3 above_air = vec3(0.0);
 	if (atmosphere > 0.0) {
