@@ -29,6 +29,15 @@ func test_shaders_declare_what_the_scripts_set() -> void:
 			assert_true(declared.has(name), "%s declares %s" % [path.get_file(), name])
 
 
+## Compatibility hands out texture units in the order samplers are declared, and a canvas_item pass
+## has few before Godot's own 2D ones: the clouds' 3D noise has to come before the sky's samplers, or
+## the cloud panorama draws nothing there. A headless run draws nothing to see it by.
+func test_the_sky_declares_the_clouds_samplers_first() -> void:
+	var code := FileAccess.get_file_as_string("res://addons/overcast/shaders/sky.gdshaderinc")
+	var clouds := code.find("shaders/clouds.gdshaderinc")
+	assert_true(clouds >= 0 and clouds < code.find("uniform sampler2D"), "clouds.gdshaderinc before the sky's samplers")
+
+
 ## The includes, as a game's own shader would take them.
 func test_includes_compile_into_a_surface_shader() -> void:
 	var shader := Shader.new()
