@@ -8,6 +8,13 @@
 // Colours are authored in whatever space the caller's art is in: they arrive as source_color, so
 // the RD renderers convert them and gl_compatibility does not.
 
+// Before any sampler of the sky's own. Compatibility gives a shader's samplers their texture units
+// in the order they are declared, and a canvas_item shader (clouds_dome.gdshader,
+// towers_atlas.gdshader) has only eight or so before the ones Godot binds 2D textures of its own
+// to. The clouds' overcast_volume is 3D: on one of those the draw fails, and the panorama stays
+// empty.
+#include "res://addons/overcast/shaders/clouds.gdshaderinc"
+
 uniform vec3 zenith_color : source_color = vec3(0.25, 0.42, 0.70);
 uniform vec3 horizon_color : source_color = vec3(0.62, 0.70, 0.82);
 uniform vec3 ground_color : source_color = vec3(0.18, 0.17, 0.16);
@@ -139,7 +146,6 @@ uniform float cloud_dome_on = 0.0;
 
 #include "res://addons/overcast/shaders/flash.gdshaderinc"
 #include "res://addons/overcast/shaders/noise.gdshaderinc"
-#include "res://addons/overcast/shaders/clouds.gdshaderinc"
 #include "res://addons/overcast/shaders/atmosphere.gdshaderinc"
 #include "res://addons/overcast/shaders/color_space.gdshaderinc"
 #include "res://addons/overcast/shaders/aurora.gdshaderinc"
