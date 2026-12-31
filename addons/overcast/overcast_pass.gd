@@ -6,7 +6,7 @@ extends RefCounted
 ## Prefixes of the sky's parameters no pass draws from: what the passes write into the sky
 ## themselves, and what turns with the clock (stars, planets, lightning) and would draw a pass
 ## again every look.
-const _NOT_INPUTS := ["cloud_dome", "tower_atlas", "towering_carried", "flash_", "star_", "body_",
+const _NOT_INPUTS := ["cloud_dome", "aurora_dome", "tower_atlas", "towering_carried", "flash_", "star_", "body_",
 	"night_stars"]
 
 

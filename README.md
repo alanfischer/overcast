@@ -101,7 +101,8 @@ switches, and a mode where showers come and go on their own.
   100 km, rays down the field lines meeting at the magnetic zenith, red tops, and a violet fringe
   in a strong storm. Drawn by night only, behind every cloud; `aurora_light` (0 off, 1 as much as
   is drawn) has them light the scene through the sky's radiance. No forecast can say when they come,
-  so turning them on is the game's (`AURORA=1 KP=7` in `tools/screenshot.gd`).
+  so turning them on is the game's (`AURORA=1 KP=7` in `tools/screenshot.gd`). They are drawn ahead of
+  time into a panorama, a part a frame, unless `aurora_ahead` is off.
 - **Three layers of cloud**: the low layer (`cloud_amount`, `cloud_height`), a middle one
   (`mid_cloud_amount`, `mid_cloud_height`) and cirrus (`cirrus_amount`, `cirrus_height`), each on
   its own shell at its own real height, and each lit by the air at that height: after sunset the
@@ -157,6 +158,9 @@ switches, and a mode where showers come and go on their own.
   frame, and the sky slides it with the wind and the camera, fading from one panorama to the next,
   so it costs the same at any resolution (under the flat clouds' cost on an M1 at 1080p on
   Compatibility). The radiance cubemap pass skips the clouds, so ambient light stays cheap.
+- **For a headset**, or another slow GPU with a great many pixels: `ahead_only` has the sky draw only
+  the volumetric clouds and the aurora that were drawn ahead of time, and looks the same but for
+  having no thunderheads, and `cloud_detail` (0.25 to 1) says how finely those clouds are drawn.
 - **`OvercastMaterials`** gives StandardMaterial3Ds cloud shadows, wet ground and snow.
   `apply(root, puddle_scale, snow_scale)` swaps each one under `root` for a ShaderMaterial
   (`shaders/standard.gdshaderinc`) that draws it the same way and adds the clouds, rain and snow. The

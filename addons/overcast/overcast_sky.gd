@@ -20,9 +20,11 @@ const _MOON_HEIGHT := "res://addons/overcast/moon_height.png"
 ## The most planets and moons drawn at once: the nearest and brightest.
 const MAX_BODIES := 16
 const _SkyShader = preload("res://addons/overcast/shaders/sky.gdshader")
+const _SkyAheadShader = preload("res://addons/overcast/shaders/sky_ahead.gdshader")
 const _LutShader = preload("res://addons/overcast/shaders/atmosphere_lut.gdshader")
 const _Towers = preload("res://addons/overcast/overcast_towers.gd")
 const _Dome = preload("res://addons/overcast/overcast_cloud_dome.gd")
+const _AuroraDome = preload("res://addons/overcast/overcast_aurora_dome.gd")
 const _Pass = preload("res://addons/overcast/overcast_pass.gd")
 ## The air's light, drawn into a texture this size whenever the sun or the air changes: the step
 ## below the sun in the top half, the step above in the bottom.
@@ -87,6 +89,7 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 		_sync_layer()
 		_sync_towers()
 		_sync_dome()
+		_sync_aurora_dome()
 ## Hours, 0 to 24: noon is the day as the shader parameters have it, the sun sets at 18 and rises
 ## at 6, and night is full from 20 to 4.
 @export_range(0.0, 24.0, 0.05, "suffix:h") var time_of_day := 12.0:
@@ -193,6 +196,13 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 	set(v):
 		aurora_light = maxf(v, 0.0)
 		_sync_aurora()
+## Draws the northern lights ahead of time, a part a frame, into a panorama the sky looks them up
+## in, rather than at every pixel: a touch softer, and much cheaper, the more so where there are many
+## pixels to a slow GPU, as in a headset. Off, it is marched at every pixel.
+@export var aurora_ahead := true:
+	set(on):
+		aurora_ahead = on
+		_sync_aurora_dome()
 @export_group("Scene light")
 ## The light this sky puts on a scene (scene_light) at the height of dusk and at full night.
 @export var dusk_light := DUSK_LIGHT
@@ -228,6 +238,28 @@ const _STAR_POLE := Vector3(0.48, 0.36, 0.8)
 	set(v):
 		cloud_speedup = v
 		_sync_drift()
+## How finely the volumetric clouds are drawn, each way, against the best: at 0.5 they are a little
+## softer for a quarter of the work, which is most while the camera moves.
+@export_range(0.25, 1.0, 0.05) var cloud_detail := 1.0:
+	set(v):
+		cloud_detail = clampf(v, 0.25, 1.0)
+		if _dome:
+			_dome.set_detail(cloud_detail)
+## For a slow GPU that draws a great many pixels, such as a headset's: the sky draws only the
+## volumetric clouds and the aurora that are drawn ahead of time, so it needs
+## OvercastClouds.set_volumetric and aurora_ahead, and it has no thunderheads. It looks the same but
+## for those. After a teleport the clouds are gone for a few frames, until they are drawn again.
+@export var ahead_only := false:
+	set(v):
+		if v == ahead_only:
+			return
+		ahead_only = v
+		shader = _SkyAheadShader if v else _SkyShader
+		if _dome:
+			_dome.free_domes()
+			_dome = null
+		_sync_dome()
+		_sync_towers()
 @export_range(0.0, 0.5, 0.01) var cloud_softness := 0.1:
 	set(v):
 		cloud_softness = v
@@ -374,6 +406,8 @@ var _lut := {}
 var _towers: _Towers
 ## Draws the volumetric clouds into the panorama the sky looks them up in.
 var _dome: _Dome
+## Draws the aurora into its own, while aurora_ahead.
+var _aurora_dome: _AuroraDome
 var _air_inputs := []
 ## air_at for the steps either side of the sun's height.
 var _air_steps := []
@@ -390,6 +424,7 @@ static var _air_noon_zenith := {}
 ## The noon sun on the ground, by haze: what the air's light on the scene is measured against.
 static var _air_noon_light := {}
 static var _catalogue: Texture2D
+static var _near: Texture2D
 static var _moon_maps: Array[Texture2D] = []
 static var _solar: _System
 ## Turns the galaxy's real pole to where the sky shader draws the Milky Way.
@@ -425,6 +460,7 @@ func _start() -> void:
 	_sync_light()
 	_sync_towers()
 	_sync_dome()
+	_sync_aurora_dome()
 
 
 ## The Yale Bright Star Catalogue, as tools/bake_stars.gd lays it out: made once.
@@ -433,6 +469,14 @@ static func _star_catalogue() -> Texture2D:
 		_catalogue = ImageTexture.create_from_image(
 			ResourceLoader.load("res://addons/overcast/stars.res", "", ResourceLoader.CACHE_MODE_IGNORE))
 	return _catalogue
+
+
+## The brightest star in or beside each of the catalogue's texels, as tools/bake_stars.gd lays it out.
+static func _star_near() -> Texture2D:
+	if _near == null:
+		_near = ImageTexture.create_from_image(
+			ResourceLoader.load("res://addons/overcast/stars_near.res", "", ResourceLoader.CACHE_MODE_IGNORE))
+	return _near
 
 
 ## A sky must let go of the cloud layer it holds, or its clouds' shadows outlive it.
@@ -444,6 +488,8 @@ func _notification(what: int) -> void:
 			_towers.free_atlases()
 		if _dome:
 			_dome.free_domes()
+		if _aurora_dome:
+			_aurora_dome.free_dome()
 
 
 ## Shader parameters and properties by name, at once. An unknown name is an error rather than a
@@ -706,6 +752,7 @@ func _sync_light() -> void:
 			and DisplayServer.get_name() != "headless":
 		_stars_bound = true
 		RenderingServer.material_set_param(get_rid(), &"star_catalogue", _star_catalogue().get_rid())
+		RenderingServer.material_set_param(get_rid(), &"star_near", _star_near().get_rid())
 	# The moon's maps once it is up to be drawn, the same way.
 	if not _moon_bound and _now["moon_scale"] > 0.0 and DisplayServer.get_name() != "headless":
 		_moon_bound = true
@@ -878,6 +925,11 @@ func _sync_bodies() -> void:
 	else:
 		_body_texture.update(image)
 	rs.material_set_param(get_rid(), &"body_count", _bodies.size())
+	var at := PackedVector4Array()
+	at.resize(MAX_BODIES)
+	for i in MAX_BODIES:
+		at[i] = Vector4(data[i * 24], data[i * 24 + 1], data[i * 24 + 2], data[i * 24 + 3])
+	rs.material_set_param(get_rid(), &"body_at", at)
 
 
 ## How far the sky is the air's light: none from a sky shader without the uniform.
@@ -1119,7 +1171,7 @@ func _sync_heights() -> void:
 
 ## Thunderheads are drawn into their atlas while a drawing sky has any.
 func _sync_towers() -> void:
-	var on := _started and drawing and _float_param(&"cloud_towering") > 0.0
+	var on := _started and drawing and not ahead_only and _float_param(&"cloud_towering") > 0.0
 	var tree := Engine.get_main_loop() as SceneTree
 	if on:
 		_Clouds._want_volume()
@@ -1140,7 +1192,7 @@ func _sync_dome() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if _started and drawing:
 		if _dome == null:
-			_dome = _Dome.new(get_rid())
+			_dome = _Dome.new(get_rid(), cloud_detail, ahead_only)
 		if tree and not tree.process_frame.is_connected(_tick_dome):
 			tree.process_frame.connect(_tick_dome)
 	else:
@@ -1155,11 +1207,37 @@ func _tick_dome() -> void:
 	_dome.tick()
 
 
+## The aurora is drawn ahead of time while a drawing sky has that on.
+func _sync_aurora_dome() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if _started and drawing and aurora_ahead:
+		if _aurora_dome == null:
+			_aurora_dome = _AuroraDome.new(get_rid())
+		if tree and not tree.process_frame.is_connected(_tick_aurora_dome):
+			tree.process_frame.connect(_tick_aurora_dome)
+	else:
+		if tree and tree.process_frame.is_connected(_tick_aurora_dome):
+			tree.process_frame.disconnect(_tick_aurora_dome)
+		if _aurora_dome:
+			_aurora_dome.free_dome()
+			_aurora_dome = null
+
+
+func _tick_aurora_dome() -> void:
+	_aurora_dome.tick(_aurora_seen())
+
+
+## Whether the sky draws an aurora now: there is one, and it is dark enough (sky.gdshaderinc).
+func _aurora_seen() -> bool:
+	return aurora > 0.0 and night > 0.35
+
+
 ## Whether all the sky draws ahead of time is drawn for how it is now: the thunderheads' atlas
 ## takes a second or so after they or their light change, the clouds' dome half a second. For
 ## tools shooting it.
 func settled() -> bool:
-	return (_towers == null or _towers.whole()) and (_dome == null or _dome.whole())
+	return (_towers == null or _towers.whole()) and (_dome == null or _dome.whole()) \
+		and (_aurora_dome == null or not _aurora_seen() or _aurora_dome.whole())
 
 
 func _tick_towers() -> void:
