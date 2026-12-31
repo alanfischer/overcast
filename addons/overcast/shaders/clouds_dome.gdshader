@@ -8,6 +8,8 @@ render_mode blend_disabled, unshaded;
 uniform vec3 drawn_cam = vec3(0.0);
 uniform vec2 drawn_drift = vec2(0.0);
 uniform vec2 strip = vec2(0.0, 1.0);
+// Drawn as they are seen (overcast_clouds_whole), for a sky that only lays them on.
+uniform bool drawn_whole = false;
 
 #define OVERCAST_HELD_DRIFT drawn_drift
 #define OVERCAST_VIEWER drawn_cam
@@ -16,7 +18,9 @@ uniform vec2 strip = vec2(0.0, 1.0);
 void fragment() {
 	vec3 dir = cloud_dome_dir(vec2(UV.x, mix(strip.x, strip.y, UV.y)));
 	vec4 v = vec4(0.0);
-	if (overcast_cover > 0.0 || cloud_map_laid()) {
+	if (drawn_whole) {
+		v = overcast_clouds_whole(dir, drawn_cam, FRAGCOORD.xy);
+	} else if (overcast_cover > 0.0 || cloud_map_laid()) {
 		OvercastLight L;
 		overcast_air(dir, L);
 		v = overcast_volume_clouds(dir, drawn_cam, FRAGCOORD.xy, L);

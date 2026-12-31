@@ -103,6 +103,12 @@ uniform float sun_scale = 1.0;
 uniform float moon_scale = 1.0;
 uniform sampler2D body_data : filter_nearest, repeat_disable;
 uniform int body_count = 0;
+#ifdef OVERCAST_AHEAD
+// Toward each body, and how far from there it draws: body_data's first column, without a texture.
+uniform vec4 body_at[16];
+// For each of star_catalogue's texels, the brightest star in it and the eight round it.
+uniform sampler2D star_near : filter_nearest, repeat_disable, hint_default_black;
+#endif
 // How many magnitudes fainter than the eye alone the view shows points (OvercastSky.view_angle): a
 // narrow view is a telescope's, which gathers light enough to bring out Jupiter's moons, or stars
 // in moonlight, and darkens the sky between them.
@@ -439,7 +445,7 @@ vec3 overcast_moon_ground(vec3 n, vec2 uv, vec2 dx, vec2 dy) {
 	return normalize(n - moon_bump * (rise_east * east + rise_north * north));
 }
 
-vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum, float gain) {
+vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum, float gain, float px) {
 	// A sky still lit drowns them, the faint ones first.
 	float drowned = overcast_drowned(sky_lum);
 	float up = eye_dir.y;
@@ -452,11 +458,17 @@ vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum, float gain) {
 	// mottled and split by dark dust.
 	const vec3 POLE = vec3(0.48, 0.36, 0.8);
 	float lat = dot(dir, POLE);
+	float band = 0.0;
+#ifdef OVERCAST_AHEAD
+	if (lat * lat < 0.2)   // past it, under a step of eight bits
+#endif
+	{
 	vec3 bu = normalize(cross(POLE, vec3(0.0, 1.0, 0.0)));
 	vec2 along = vec2(dot(dir, bu), dot(dir, cross(POLE, bu)));
 	float mottle = overcast_vnoise(along * 7.0 + lat * 9.0) * 0.6 + overcast_vnoise(along * 19.0 - lat * 23.0) * 0.4;
 	float dust = smoothstep(0.35, 0.7, overcast_vnoise(along * 5.0 + vec2(3.1, 9.2) + lat * 4.0));
-	float band = exp(-lat * lat * 22.0) * (0.35 + 0.65 * mottle) * (1.0 - 0.7 * dust * exp(-lat * lat * 160.0));
+	band = exp(-lat * lat * 22.0) * (0.35 + 0.65 * mottle) * (1.0 - 0.7 * dust * exp(-lat * lat * 160.0));
+	}
 
 	// The air dims what is low, and makes it flicker.
 	float low = 1.0 - smoothstep(0.0, 0.35, up);
@@ -469,8 +481,13 @@ vec3 overcast_stars(vec3 eye_dir, float amount, float sky_lum, float gain) {
 	ivec2 size = textureSize(star_catalogue, 0);
 	vec2 at = star_octahedral(dir) * vec2(size);
 	ivec2 home = ivec2(at);
-	// How wide a pixel is here, so a faint star is never smaller than one.
-	float px = max(length(fwidth(dir)), 1e-5);
+#ifdef OVERCAST_AHEAD
+	// Most of the sky has no star near enough to look for.
+	float near = texelFetch(star_near, clamp(home, ivec2(0), size - 1), 0).r;
+	if (near <= 0.0 || (1.0 - near) * 255.0 / 25.0 - 2.0 > limit) {
+		return col;
+	}
+#endif
 	vec3 lit = vec3(0.0);
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
@@ -554,14 +571,24 @@ vec2 overcast_ring_lane(float span, float blur) {
 // disc's night side shows; `amount` and `sky_lum` as overcast_stars takes them. `covered`: how
 // much a disc or ring stands in front of what is behind, the sun's disc included.
 vec3 overcast_bodies(vec3 eye_dir, vec3 col, vec3 air_col, float amount, float sky_lum, float gain,
-		out float covered) {
+		float px, out float covered) {
 	float up = eye_dir.y;
 	covered = 0.0;
 	if (body_count == 0 || up < -0.02) {
 		return col;
 	}
 	vec3 dir = star_basis * eye_dir;
-	float px = max(length(fwidth(eye_dir)), 1e-5);
+#ifdef OVERCAST_AHEAD
+	bool any_near = false;
+	for (int i = 0; i < body_count; i++) {
+		vec3 off = dir - body_at[i].xyz;
+		float reach = max(body_at[i].w, px * 3.0);
+		any_near = any_near || dot(off, off) <= reach * reach;
+	}
+	if (!any_near) {
+		return col;
+	}
+#endif
 	float drowned = overcast_drowned(sky_lum);
 	float limit = overcast_star_limit(amount, drowned) + gain;
 	float low = 1.0 - smoothstep(0.0, 0.35, up);
@@ -867,6 +894,39 @@ void overcast_cloud_colours(vec3 eye_dir, vec3 cam, float dist, OvercastLight L,
 	shadow_col = mix(shadow_col, max(shadow_col, lit_col * vec3(0.6, 0.42, 0.55)), 0.5 * sunset);
 }
 
+// The cloud's light `lit` as it is seen from here, over the sky `col`: greyed as a sheet or a storm,
+// its thin edges (`rim`) lit through, and faded by the air in front of it.
+vec3 overcast_cloud_seen(vec3 eye_dir, vec3 lit, float shade, float rim, float storm_body, float low_amount,
+		float far, vec3 lit_col, vec3 shadow_col, vec3 col, OvercastLight L) {
+	float up = eye_dir.y;
+	float toward = clamp(dot(eye_dir, L.sun) * 0.5 + 0.5, 0.0, 1.0);
+	float storm_lum = L.storm_lum;
+	vec3 sun = L.sun;
+	vec3 sun_col = L.sun_col;
+	// Stratus: one even grey, a little darker where it is thicker.
+	float stratus = cloud_stratus_of(cloud_low_sheet(low_amount));
+	lit = mix(lit, mix(shadow_col, lit_col, 0.6) * mix(0.7, 1.0, shade), stratus * 0.8);
+	// A deck a cover map closes is lit through itself: grey, as cloud_march has it.
+	lit = mix(lit, vec3(dot(lit, OVERCAST_LUMA)), cloud_map_closed(low_amount, overcast_cover));
+	// Storm cloud: grey, darker than the sky it closes over.
+	vec3 heavy = vec3(storm_lum) * 0.7 * mix(0.6, 1.1, toward * toward) * storm_body * mix(0.6, 1.0, shade);
+	// Its thin spots are no brighter than the sky they would open onto.
+	heavy = min(heavy, col * 1.1);
+	heavy = mix(heavy, vec3(storm_lum) * mix(0.9, 1.1, storm_body - 0.4), snowy);
+	lit = mix(lit, heavy, storm);
+	// Silver lining: thin cloud near the sun scatters it forward (Henyey-Greenstein, g 0.8,
+	// scaled to 1 looking straight at the sun).
+	lit += sun_col * hg_phase(dot(eye_dir, sun), 0.8) / 45.0 * rim * 1.2 * (1.0 - storm) * light_strength;
+	// The air in front of distant cloud takes the blue out of its light and puts the sky's own
+	// in: lit faces go cream, shaded ones the sky's colour. By day: a failing light has little
+	// blue to give, and dark cloud would glow with it.
+	vec3 through = exp(-far * mix(vec3(0.6), vec3(0.3, 0.55, 1.1), 1.0 - max(dusk_amount, night_amount)));
+	lit = lit * through + col * (1.0 - through);
+	// Rain in the air hides a deck long before the horizon does.
+	lit = mix(lit, col, storm * (1.0 - smoothstep(0.03, 0.3, up)));
+	return lit;
+}
+
 // The volumetric clouds along eye_dir from cam, marched: their light, and in alpha how much of
 // the sky they hide.
 vec4 overcast_volume_clouds(vec3 eye_dir, vec3 cam, vec2 frag, OvercastLight L) {
@@ -881,6 +941,64 @@ vec4 overcast_volume_clouds(vec3 eye_dir, vec3 cam, vec2 frag, OvercastLight L) 
 	// lights their bases; ground_color stands for how much of that it gives back.
 	vec3 ground_lit = ground_color * (lit_col * max(L.sun.y, 0.0) * (1.0 - 0.7 * overcast_cover) + L.ambient);
 	return cloud_march(cam, eye_dir, dist, cp, L.sun, lit_col, L.ambient, ground_lit, frag);
+}
+
+// Rain falling far off: dark curtains hung under the deck round the horizon, leaning with the
+// wind and drifting with the cloud, lost in the haze before they reach the ground. How much
+// of the light they take, at elevation sine `up` toward `flat_eye`.
+float overcast_rain_shafts(float up, vec2 flat_eye) {
+	if (storm <= 0.0 || up <= 0.0 || up >= 0.3) {
+		return 0.0;
+	}
+	vec2 round = (flat_eye + vec2(-flat_eye.y, flat_eye.x) * up * 1.2) * 1.6 + cloud_wind() * 0.5;
+	float shafts = smoothstep(0.45, 0.75, cloud_tex(round) * 0.65 + cloud_tex(round * 2.7 + vec2(4.1, 1.9)) * 0.35);
+	float under = smoothstep(0.0, 0.1, up) * (1.0 - smoothstep(0.12, 0.3, up));
+	return 0.3 * shafts * under * storm * (1.0 - 0.6 * snowy);
+}
+
+// Whether there is cloud to draw in any layer but the thunderheads.
+bool overcast_any_cloud() {
+	return overcast_cover > 0.0 || cirrus_amount > 0.0 || mid_cloud_amount > 0.0 || cloud_map_laid();
+}
+
+// All the clouds' look along eye_dir, seen over the clear sky: the volumetric ones over the higher
+// layers, and the rain far off under them, for a dome the sky lays straight over what is behind
+// (OVERCAST_AHEAD). Their light, and in alpha how much of the sky they hide.
+vec4 overcast_clouds_whole(vec3 eye_dir, vec3 cam, vec2 frag) {
+	OvercastLight L;
+	vec3 col = overcast_air(eye_dir, L);
+	float up = eye_dir.y;
+	// Premultiplied from here: what the higher layers add to a black sky, and leave of a white one.
+	vec4 sum = vec4(0.0);
+	if (up > 0.0 && storm < 1.0) {
+		vec3 on_black = overcast_higher_cloud(eye_dir, cam, L.sun, vec3(0.0), L.ambient, L.cloud_col, L.sun_col).rgb;
+		vec3 on_white = overcast_higher_cloud(eye_dir, cam, L.sun, vec3(1.0), L.ambient, L.cloud_col, L.sun_col).rgb;
+		vec3 behind = clamp(on_white - on_black, 0.0, 1.0);
+		float hides = 1.0 - dot(behind, OVERCAST_LUMA);
+		// The air each colour loses more or less of, put back from the clear sky's.
+		sum = vec4(on_black + col * (behind - (1.0 - hides)), hides);
+	}
+	if (overcast_cover > 0.0 || cloud_map_laid()) {
+		vec4 v = overcast_volume_clouds(eye_dir, cam, frag, L);
+		if (v.a > 0.0) {
+			float dist = cloud_distance(cam, eye_dir);
+			vec2 cp = cloud_layer(cam, eye_dir, dist) + cloud_wind();
+			vec3 lit_col;
+			vec3 shadow_col;
+			float far;
+			float sunset;
+			overcast_cloud_colours(eye_dir, cam, dist, L, lit_col, shadow_col, far, sunset);
+			float shade = clamp(dot(v.rgb, OVERCAST_LUMA) / max(dot(lit_col, OVERCAST_LUMA), 1e-3), 0.0, 1.0);
+			float body = storm > 0.0 ? storm_body_of(cloud_density(cp)) : 1.0;
+			vec3 lit = overcast_cloud_seen(eye_dir, v.rgb, shade, 0.0, body, cloud_low_amount(cp), far, lit_col,
+				shadow_col, sum.rgb + col * (1.0 - sum.a), L);
+			sum = vec4(lit * v.a + sum.rgb * (1.0 - v.a), 1.0 - (1.0 - sum.a) * (1.0 - v.a));
+		}
+	}
+	float shafts = overcast_rain_shafts(up, L.flat_eye);
+	sum = vec4(sum.rgb * (1.0 - shafts), 1.0 - (1.0 - sum.a) * (1.0 - shafts));
+	sum = max(sum, vec4(0.0));
+	return vec4(sum.a > 0.0 ? sum.rgb / sum.a : vec3(0.0), sum.a);
 }
 
 // The dome is a panorama, a column per bearing and a row per elevation from CLOUD_DOME_BELOW
@@ -898,9 +1016,9 @@ vec3 cloud_dome_dir(vec2 uv) {
 }
 
 vec2 cloud_dome_uv(vec3 d) {
-	float el = asin(clamp(d.y, -1.0, 1.0));
+	float el = overcast_asin(d.y);
 	float v = sqrt(clamp((el + CLOUD_DOME_BELOW) / (PI * 0.5 + CLOUD_DOME_BELOW), 0.0, 1.0));
-	return vec2(atan(d.z, d.x) / TAU + 0.5, 1.0 - v);
+	return vec2(overcast_atan(d.z, d.x) / TAU + 0.5, 1.0 - v);
 }
 
 vec4 cloud_dome_pack(vec4 v) {
@@ -1013,11 +1131,23 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	float sky_lum = L.sky_lum;
 	float storm_lum = L.storm_lum;
 
+	// How wide a pixel is, so nothing far off is drawn smaller than one.
+	float px = max(length(fwidth(eye_dir)), 1e-5);
+	float open = 1.0;
+#ifdef OVERCAST_AHEAD
+	// The cloud first: what it hides is not worked out.
+	vec4 ahead = vec4(0.0);
+	if (clouds && up > -0.02 && cloud_dome_on > 0.5 && overcast_any_cloud()) {
+		ahead = overcast_cloud_dome(eye_dir, cam);
+	}
+	open = 1.0 - smoothstep(0.9, 0.96, ahead.a * smoothstep(-0.02, 0.06, up));
+#endif
+
 	// The air alone, for what the moon's dark side hides the stars with.
 	vec3 air_col = col;
 	// Stars before clouds and sun, so both occlude them.
-	if (stars > 0.0 && storm < 1.0) {
-		col += overcast_stars(eye_dir, stars, sky_lum, gain) * (1.0 - storm);
+	if (stars > 0.0 && storm < 1.0 && open > 0.0) {
+		col += overcast_stars(eye_dir, stars, sky_lum, gain, px) * (1.0 - storm) * open;
 	}
 	// The aurora, far above every cloud: out with the stars, and only once it is dark enough to see.
 	// In the light the sky casts (clouds off) only as far as aurora_light asks, and less under the
@@ -1029,15 +1159,23 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	}
 	float body_cover = 0.0;
 	// Not in the light the sky casts (clouds off): too small to light anything.
-	if (clouds && storm < 1.0) {
-		col = mix(col, overcast_bodies(eye_dir, col, air_col, stars, sky_lum, gain, body_cover), 1.0 - storm);
-		body_cover *= 1.0 - storm;
+	if (clouds && storm < 1.0 && open > 0.0) {
+		float bodies = (1.0 - storm) * open;
+		col = mix(col, overcast_bodies(eye_dir, col, air_col, stars, sky_lum, gain, px, body_cover), bodies);
+		body_cover *= bodies;
 	}
 
 	storm_cover = 0.0;
 	storm_body = 0.0;
 	float sun_hidden = 0.0;
 	vec3 ambient = L.ambient;
+#ifdef OVERCAST_AHEAD
+	float cover = ahead.a * smoothstep(-0.02, 0.06, up);
+	col = mix(col, ahead.rgb, cover);
+	sun_hidden = max(sun_hidden, cover);
+	storm_cover = cover * storm;
+	storm_body = 1.0;
+#else
 	if (clouds && storm < 1.0) {
 		if (up > 0.0) {
 			vec4 higher = overcast_higher_cloud(eye_dir, cam, sun, col, ambient, cloud_col, sun_col);
@@ -1119,40 +1257,18 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			storm_body = storm_body_of(n);
 			rim = exp(-thick * 10.0);
 		}
-		// Stratus: one even grey, a little darker where it is thicker.
-		float stratus = cloud_stratus_of(cloud_low_sheet(low_amount));
-		lit = mix(lit, mix(shadow_col, lit_col, 0.6) * mix(0.7, 1.0, shade), stratus * 0.8);
-		// A deck a cover map closes is lit through itself: grey, as cloud_march has it.
-		lit = mix(lit, vec3(dot(lit, OVERCAST_LUMA)), cloud_map_closed(low_amount, overcast_cover));
-		// Storm cloud: grey, darker than the sky it closes over.
-		vec3 heavy = vec3(storm_lum) * 0.7 * mix(0.6, 1.1, toward * toward) * storm_body * mix(0.6, 1.0, shade);
-		// Its thin spots are no brighter than the sky they would open onto.
-		heavy = min(heavy, col * 1.1);
-		heavy = mix(heavy, vec3(storm_lum) * mix(0.9, 1.1, storm_body - 0.4), snowy);
-		lit = mix(lit, heavy, storm);
-		// Silver lining: thin cloud near the sun scatters it forward (Henyey-Greenstein, g 0.8,
-		// scaled to 1 looking straight at the sun).
-		lit += sun_col * hg_phase(dot(eye_dir, sun), 0.8) / 45.0 * rim * 1.2 * (1.0 - storm) * light_strength;
-		// The air in front of distant cloud takes the blue out of its light and puts the sky's own
-		// in: lit faces go cream, shaded ones the sky's colour. By day: a failing light has little
-		// blue to give, and dark cloud would glow with it.
-		vec3 through = exp(-far * mix(vec3(0.6), vec3(0.3, 0.55, 1.1), 1.0 - max(dusk_amount, night_amount)));
-		lit = lit * through + col * (1.0 - through);
-		// Rain in the air hides a deck long before the horizon does.
-		lit = mix(lit, col, storm * (1.0 - smoothstep(0.03, 0.3, up)));
+		lit = overcast_cloud_seen(eye_dir, lit, shade, rim, storm_body, low_amount, far, lit_col, shadow_col, col, L);
 		storm_cover = cover * storm;
 		col = mix(col, lit, cover);
 		sun_hidden = max(sun_hidden, cover);
 	}
+#endif
 
-	// Rain falling far off: dark curtains hung under the deck round the horizon, leaning with the
-	// wind and drifting with the cloud, lost in the haze before they reach the ground.
-	if (storm > 0.0 && clouds && up > 0.0 && up < 0.3) {
-		vec2 round = (flat_eye + vec2(-flat_eye.y, flat_eye.x) * up * 1.2) * 1.6 + cloud_wind() * 0.5;
-		float shafts = smoothstep(0.45, 0.75, cloud_tex(round) * 0.65 + cloud_tex(round * 2.7 + vec2(4.1, 1.9)) * 0.35);
-		float under = smoothstep(0.0, 0.1, up) * (1.0 - smoothstep(0.12, 0.3, up));
-		col *= 1.0 - 0.3 * shafts * under * storm * (1.0 - 0.6 * snowy);
+#ifndef OVERCAST_AHEAD
+	if (clouds) {
+		col *= 1.0 - overcast_rain_shafts(up, flat_eye);
 	}
+#endif
 
 	// Sun last. Thin cloud dims it and thick cloud hides the disc; the glow leaks through.
 	float sd = dot(eye_dir, sun);
@@ -1163,6 +1279,11 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 	// the stars put out: just seen by night, lost by day. Where it would fall is worked out for
 	// every pixel, so the map's level of detail follows how big a pixel is on it, edges included.
 	float moon_r = moon_size * moon_scale;
+#ifdef OVERCAST_AHEAD
+	// Whole quads round it, so the slopes hold at its edge.
+	if (moon_scale > 0.0 && dot(eye_dir, moon_dir) > cos(moon_r * 1.1 + px * 4.0))
+#endif
+	{
 	vec2 moon_q;
 	vec3 moon_normal = overcast_ball(eye_dir, moon_dir, moon_r, moon_q);
 	vec3 moon_at = overcast_moon_frame(moon_normal);
@@ -1183,6 +1304,7 @@ vec3 overcast_sky(vec3 eye_dir, vec3 cam, vec2 frag, bool clouds, out float stor
 			* smoothstep(-0.03, 0.01, dot(moon_normal, moon_lit_from));
 		col = mix(col, air_col + ball * 0.04, face);
 		col += ball * lit * face * mix(0.45, moon_energy, night_amount);
+	}
 	}
 	// The sun's disc; past half night light_dir is the moon, drawn above. A low sun is dim enough
 	// to look at: its own colour, not burnt white by the shoulder.

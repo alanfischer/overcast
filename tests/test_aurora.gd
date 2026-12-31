@@ -62,3 +62,22 @@ func test_off_until_turned_on() -> void:
 	sky.aurora_light = -1.0
 	assert_eq(sky.aurora_light, 0.0, "which stops at 0 too")
 	assert_eq(SkyScript.new({"aurora_light": 0.5}).aurora_light, 0.5, "set as the sky is made, too")
+
+
+func test_drawn_ahead_once_whole_and_only_by_night() -> void:
+	var sky := _spearfish(23.0)
+	assert_true(sky.aurora_ahead, "ahead of time unless told not to")
+	sky.aurora = 1.0
+	sky._start()
+	var dome = sky._aurora_dome
+	for i in dome.STRIPS:
+		sky._tick_aurora_dome()
+	assert_false(dome.whole(), "not looked up while a strip is missing")
+	assert_eq(RenderingServer.material_get_param(sky.get_rid(), &"aurora_dome_on"), null, "nor is the sky told to")
+	sky._tick_aurora_dome()
+	assert_true(dome.whole(), "looked up once every strip is drawn")
+	sky.time_of_day = 12.0
+	sky._tick_aurora_dome()
+	assert_false(dome.whole(), "let go of by day")
+	sky.aurora_ahead = false
+	assert_eq(sky._aurora_dome, null, "and gone when no longer asked for")

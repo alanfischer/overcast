@@ -35,3 +35,12 @@ func test_a_sky_draws_them_without_saving_them() -> void:
 	assert_false(sky._stars_bound, "headless, nothing drawn, nothing loaded")
 	assert_eq(SkyScript._star_catalogue().get_width(), 1024, "the catalogue whole when it is")
 	assert_eq(sky.get_shader_parameter("star_catalogue"), null, "and never a parameter that saves")
+
+
+func test_where_no_star_is_near_is_known_for_the_catalogue_there_is() -> void:
+	var near: Image = load("res://addons/overcast/stars_near.res")
+	assert_eq(near.get_format(), Image.FORMAT_R8, "a brightness a texel")
+	assert_true(near.get_data() == Bake.near_map(_catalogue()).get_data(), "baked from this stars.res")
+	var uv := Bake.octahedral(SkyScript._galaxy_turn * Ephemeris.radec(101.29, -16.72)) * near.get_width()
+	for off: Vector2i in [Vector2i.ZERO, Vector2i(1, 1), Vector2i(-1, 0)]:
+		assert_almost_eq(near.get_pixelv(Vector2i(uv) + off).r, _texel_at(101.29, -16.72).b, 1e-4, "Sirius, seen from beside it")

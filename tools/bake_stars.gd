@@ -3,17 +3,23 @@ extends SceneTree
 ## and SAO give it) into addons/overcast/stars.res: an octahedral map of the sky, in the frame the sky
 ## shader turns its stars in, one star a texel, the brightest where two share one.
 ##   CATALOGUE=/path/bsc5.dat godot --headless --path . -s res://tools/bake_stars.gd
+## And stars_near.res beside it, near_map() of it. Without CATALOGUE, that alone, from the stars.res
+## there is.
 
 const SkyScript = preload("res://addons/overcast/overcast_sky.gd")
 const _Ephemeris = preload("res://addons/overcast/overcast_ephemeris.gd")
 const SIZE := 1024
 const OUT := "res://addons/overcast/stars.res"
+const OUT_NEAR := "res://addons/overcast/stars_near.res"
 ## Steps of the blue channel a magnitude, from magnitude -2 at 255 (0 is no star).
 const _PER_MAGNITUDE := 25.0
 
 
 func _initialize() -> void:
 	var path := OS.get_environment("CATALOGUE")
+	if path.is_empty():
+		quit(0 if _save_near(load(OUT)) == OK else 1)
+		return
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		printerr("CATALOGUE= the path to bsc5.dat")
@@ -55,7 +61,32 @@ func _initialize() -> void:
 	var err := ResourceSaver.save(img, OUT, ResourceSaver.FLAG_COMPRESS)
 	print("%d stars, %d sharing a texel with a brighter one; %s: %s" % [stars - dropped, dropped, OUT,
 		error_string(err)])
+	if err == OK:
+		err = _save_near(img)
 	quit(0 if err == OK else 1)
+
+
+func _save_near(stars: Image) -> int:
+	var err := ResourceSaver.save(near_map(stars), OUT_NEAR, ResourceSaver.FLAG_COMPRESS)
+	print("%s: %s" % [OUT_NEAR, error_string(err)])
+	return err
+
+
+## For each texel of the catalogue `stars`, the blue (the magnitude) of the brightest star in it and
+## the eight round it, 0 for none: where the sky shader need not look.
+static func near_map(stars: Image) -> Image:
+	var from := stars.get_data()
+	var side := stars.get_width()
+	var data := PackedByteArray()
+	data.resize(side * side)
+	for i in side * side:
+		var b := from[i * 4 + 2]
+		if b == 0:
+			continue
+		for y in range(maxi(i / side - 1, 0), mini(i / side + 2, side)):
+			for x in range(maxi(i % side - 1, 0), mini(i % side + 2, side)):
+				data[y * side + x] = maxi(data[y * side + x], b)
+	return Image.create_from_data(side, side, false, Image.FORMAT_R8, data)
 
 
 ## The magnitude a texel holds (as sky.gdshaderinc reads it).

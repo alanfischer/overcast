@@ -342,3 +342,27 @@ func test_the_moon_keeps_its_own_time() -> void:
 	assert_gt(from.dot(SkyScript.sun_at(noon, 20.0)), 0.0, "from the sun's side")
 	sky.moon_phase = 0.5
 	assert_vec3_almost_eq(sky.get_shader_parameter("moon_lit_from"), -sky.moon_dir(), 1e-4, "and a full one from behind us")
+
+
+func test_the_clouds_are_drawn_as_finely_as_asked() -> void:
+	var sky: OvercastSky = OvercastSky.new({"cloud_detail": 0.5})
+	sky._start()
+	assert_eq(sky._dome._size, sky._dome.SIZE / 2, "half as wide and high")
+	sky.cloud_detail = 1.0
+	assert_eq(sky._dome._size, sky._dome.SIZE, "and back to the best")
+	sky.cloud_detail = 0.3
+	assert_eq(sky._dome._size.y % sky._dome.STRIPS, 0, "in whole rows to a strip")
+	sky.cloud_detail = 0.0
+	assert_eq(sky.cloud_detail, 0.25, "and no coarser than a quarter")
+
+
+func test_a_sky_drawn_only_ahead_draws_its_first_clouds_fast_and_no_thunderheads() -> void:
+	var sky := SkyScript.new({"ahead_only": true, "cloud_towering": 1.0})
+	sky._start()
+	assert_true(sky.shader.resource_path.ends_with("sky_ahead.gdshader"), "a shader with no march in it")
+	assert_eq(sky._towers, null, "no thunderheads it cannot show")
+	assert_true(sky._dome._only, "its clouds' whole look in the dome")
+	assert_eq(sky._dome._strips_now(), sky._dome.MOST_STRIPS, "the first dome as fast as they go")
+	sky.ahead_only = false
+	assert_true(sky.shader.resource_path.ends_with("sky.gdshader") and sky._towers != null and not sky._dome._only, "and back")
+	sky.drawing = false

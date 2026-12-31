@@ -16,6 +16,7 @@
 // Distances in this file are kilometres.
 
 #include "res://addons/overcast/shaders/noise.gdshaderinc"
+#include "res://addons/overcast/shaders/angles.gdshaderinc"
 
 // How bright the aurora is, 0 for none; the night and the clouds do the rest.
 uniform float aurora_amount : hint_range(0.0, 4.0) = 0.0;
@@ -29,6 +30,11 @@ uniform float aurora_lat = 53.0;
 uniform float aurora_edge = 58.0;
 // How strong the storm is, 0 quiet to 1 the greatest (Kp 9): the red and the violet with it.
 uniform float aurora_storm : hint_range(0.0, 1.0) = 0.5;
+
+// All of it, marched ahead of time (OvercastAuroraDome) for the sky to look up while aurora_dome_on
+// is 1.
+uniform sampler2D aurora_dome : filter_linear, repeat_enable, hint_default_black;
+uniform float aurora_dome_on = 0.0;
 
 const float AURORA_EARTH = 6371.0;
 const float AURORA_FOOT = 92.0;
@@ -90,11 +96,34 @@ float aurora_angle(float y, float x) {
 	return z * (1.0 - zz * (0.33333 - zz * 0.2));
 }
 
-// The aurora's light along eye_dir (unit, world space), added to the sky; `seen` how much of it the
-// sky lets show (night, and the storm cloud).
-vec3 overcast_aurora(vec3 eye_dir, float seen) {
+// The dome is a panorama, laid out as the clouds' is (cloud_dome_dir): a column per bearing, and a
+// row per elevation from AURORA_DOME_BELOW under the horizon to the zenith at the top, crowded
+// toward the horizon. Its light is kept as the square root of AURORA_DOME_SCALE of it.
+const float AURORA_DOME_BELOW = 0.01;
+const float AURORA_DOME_SCALE = 0.25;
+
+vec3 aurora_dome_dir(vec2 uv) {
+	float bearing = (uv.x - 0.5) * TAU;
+	float v = 1.0 - uv.y;
+	float el = v * v * (PI * 0.5 + AURORA_DOME_BELOW) - AURORA_DOME_BELOW;
+	return vec3(cos(el) * cos(bearing), sin(el), cos(el) * sin(bearing));
+}
+
+vec2 aurora_dome_uv(vec3 d) {
+	float el = overcast_asin(d.y);
+	float v = sqrt(clamp((el + AURORA_DOME_BELOW) / (PI * 0.5 + AURORA_DOME_BELOW), 0.0, 1.0));
+	return vec2(overcast_atan(d.z, d.x) / TAU + 0.5, 1.0 - v);
+}
+
+vec3 aurora_dome_pack(vec3 lit) {
+	return sqrt(lit * AURORA_DOME_SCALE);
+}
+
+// The aurora's light along eye_dir (unit, world space), through the air but for how much of it the
+// sky lets show.
+vec3 overcast_aurora_march(vec3 eye_dir) {
 	float up = eye_dir.y;
-	if (aurora_amount <= 0.0 || seen <= 0.0 || up <= -0.005) {
+	if (aurora_amount <= 0.0 || up <= -0.005) {
 		return vec3(0.0);
 	}
 	vec3 north = normalize(aurora_north);
@@ -205,6 +234,26 @@ vec3 overcast_aurora(vec3 eye_dir, float seen) {
 	// The air between dims what is low, the blue the most; under the horizon the ground hides it.
 	float airmass = 1.0 / (max(up, 0.0) + 0.03);
 	vec3 through = exp(-vec3(0.06, 0.09, 0.15) * airmass) * smoothstep(-0.005, 0.01, up);
-	return lit * through * aurora_amount * seen;
+	return lit * through * aurora_amount;
+}
+
+// The aurora's light along eye_dir (unit, world space), added to the sky; `seen` how much of it the
+// sky lets show (night, and the storm cloud).
+vec3 overcast_aurora(vec3 eye_dir, float seen) {
+	if (aurora_amount <= 0.0 || seen <= 0.0 || eye_dir.y <= -0.005) {
+		return vec3(0.0);
+	}
+	if (aurora_dome_on > 0.5) {
+		vec2 uv = aurora_dome_uv(eye_dir);
+		float rows = float(textureSize(aurora_dome, 0).y);
+		uv.y = clamp(uv.y, 0.5 / rows, 1.0 - 0.5 / rows);
+		vec3 kept = textureLod(aurora_dome, uv, 0.0).rgb;
+		return kept * kept / AURORA_DOME_SCALE * seen;
+	}
+#ifdef OVERCAST_AHEAD
+	return vec3(0.0);
+#else
+	return overcast_aurora_march(eye_dir) * seen;
+#endif
 }
 #endif

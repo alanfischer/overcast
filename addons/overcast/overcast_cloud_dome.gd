@@ -13,6 +13,7 @@ const _Pass = preload("res://addons/overcast/overcast_pass.gd")
 const _Clouds = preload("res://addons/overcast/overcast_clouds.gd")
 const _Towers = preload("res://addons/overcast/overcast_towers.gd")
 const _DomeShader = preload("res://addons/overcast/shaders/clouds_dome.gdshader")
+## The panorama at full detail.
 const SIZE := Vector2i(4096, 1024)
 const STRIPS := 32
 ## How far the camera may move in one frame, against the cloud's height, before the domes are
@@ -34,6 +35,11 @@ const CHECK_EVERY := 0.25
 static var _inputs: Array[StringName] = []
 
 var _sky: RID
+## The sky has only these to draw its clouds by (OvercastSky.ahead_only): they hold the clouds'
+## whole look, and the first is drawn as fast as they go.
+var _only := false
+## How big the domes are drawn (OvercastSky.cloud_detail).
+var _size := SIZE
 ## The newest dome drawn whole, the one before it, and the one being drawn: each a _Pass with the
 ## "inputs", "cam" and "drift" it was drawn from. Made on the first draw.
 var _domes: Array[Dictionary] = []
@@ -47,8 +53,18 @@ var _last_cam := Vector3.ZERO
 var _moved := 0.0
 
 
-func _init(sky: RID) -> void:
+func _init(sky: RID, detail := 1.0, only := false) -> void:
 	_sky = sky
+	_only = only
+	set_detail(detail)
+
+
+## Draws the domes `detail` as wide and high as SIZE from here on, in whole rows to a strip.
+func set_detail(detail: float) -> void:
+	var size := Vector2i(roundi(SIZE.x * detail), maxi(roundi(SIZE.y * detail / STRIPS), 1) * STRIPS)
+	if size != _size:
+		free_domes()
+		_size = size
 
 
 ## Once a frame: carries on drawing, while the clouds are volumetric and there are any.
@@ -68,7 +84,7 @@ func tick() -> void:
 	if _whole > 1:
 		RenderingServer.material_set_param(_sky, &"cloud_dome_blend", float(_strip) / STRIPS)
 	var count := mini(_strips_now(), STRIPS - _strip)
-	_Pass.draw_strip(_domes[2], _strip, STRIPS, SIZE, count)
+	_Pass.draw_strip(_domes[2], _strip, STRIPS, _size, count)
 	_strip += count
 
 
@@ -76,6 +92,8 @@ func tick() -> void:
 ## three domes' drawing behind, stays within LAG of the cloud's height.
 func _strips_now() -> int:
 	var height = _Globals.value("overcast_height")
+	if _only and _whole == 0:
+		return MOST_STRIPS
 	if not height is float or _moved <= 0.0:
 		return 1
 	return clampi(ceili(3.0 * STRIPS * _moved / (LAG * height)), 1, MOST_STRIPS)
@@ -119,7 +137,13 @@ func _restart() -> void:
 func _has_cloud() -> bool:
 	var cover = _Globals.value("overcast_cover")
 	var place = _Globals.value("overcast_cover_map_place")
-	return (cover is float and cover > 0.0) or (place is Vector4 and place.z > 0.0)
+	return (cover is float and cover > 0.0) or (place is Vector4 and place.z > 0.0) \
+		or (_only and (_sky_has(&"cirrus_amount") or _sky_has(&"mid_cloud_amount")))
+
+
+func _sky_has(layer: StringName) -> bool:
+	var amount = RenderingServer.material_get_param(_sky, layer)
+	return amount is float and amount > 0.0
 
 
 ## Whether anything the newest dome was drawn from has moved: the wind, the camera, the light.
@@ -146,7 +170,7 @@ func _read_inputs() -> Array:
 
 func _begin() -> void:
 	while _domes.size() < 3:
-		_domes.append(_Pass.make_strips(SIZE, _DomeShader))
+		_domes.append(_Pass.make_strips(_size, _DomeShader))
 	var back := _domes[2]
 	back["inputs"] = _read_inputs()
 	back["cam"] = _Towers.cam_position()
@@ -154,6 +178,7 @@ func _begin() -> void:
 	_Pass.write(back["material"], _inputs, back["inputs"])
 	RenderingServer.material_set_param(back["material"], &"drawn_cam", back["cam"])
 	RenderingServer.material_set_param(back["material"], &"drawn_drift", back["drift"])
+	RenderingServer.material_set_param(back["material"], &"drawn_whole", _only)
 	_strip = 0
 
 
