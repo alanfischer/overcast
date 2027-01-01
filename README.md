@@ -170,6 +170,9 @@ switches, and a mode where showers come and go on their own.
   levels on rough metals. It covers albedo, metallic, roughness, specular, normal, emission and
   occlusion maps, detail layers, ORM textures, vertex colour, transparency, cull and blend modes. A material
   using anything else (rim, clearcoat, triplanar, billboards, unshaded…) is left as it is.
+  On Compatibility, Godot [loses the tangents](https://github.com/godotengine/godot/issues/94500) of
+  meshes with bones or blend shapes, which lights their normal maps wrongly; the converted shader
+  works out its own there, so those look as they do on Forward+.
   `watch(root)` does the same, then converts what is added under `root` later, at the end of
   the frame it was added in, after its `_ready`. Code that edits a material after that edits
   `OvercastMaterials.source_of(mat)`, or a copy of it, and converts that again with

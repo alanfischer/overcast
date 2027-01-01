@@ -226,3 +226,51 @@ func test_a_source_edited_in_place_converts_to_the_edit() -> void:
 	assert_eq(again.get_shader_parameter("albedo"), Color.RED, "the new colour")
 	assert_true("#define OV_ALPHA\n" in again.shader.code, "and the new switches")
 	assert_eq(again, to, "still the one twin, so what draws with it changes too")
+
+
+## Compatibility loses a skinned mesh's tangents, so its twin works out its own (standard.gdshaderinc).
+func test_bumps_on_a_skinned_mesh_have_a_twin_of_their_own() -> void:
+	var src := StandardMaterial3D.new()
+	src.normal_enabled = true
+	src.normal_texture = PlaceholderTexture2D.new()
+	var root := _keep(Node3D.new()) as Node3D
+	var meshes: Array[MeshInstance3D] = []
+	for i in 3:
+		var mi := MeshInstance3D.new()
+		mi.mesh = BoxMesh.new()
+		mi.material_override = src
+		root.add_child(mi)
+		meshes.append(mi)
+	meshes[1].skin = Skin.new()
+	var morphed := ArrayMesh.new()
+	morphed.add_blend_shape("blink")
+	var box := BoxMesh.new().get_mesh_arrays()
+	var shape := []
+	shape.resize(Mesh.ARRAY_MAX)
+	for i in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT]:
+		shape[i] = box[i]
+	shape.resize(Mesh.ARRAY_TANGENT + 1)
+	morphed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box, [shape])
+	meshes[2].mesh = morphed
+	assert_eq(Materials.apply(root), 3, "all converted")
+	var still := meshes[0].material_override as ShaderMaterial
+	var boned := meshes[1].material_override as ShaderMaterial
+	assert_false("#define OV_SKINNED\n" in still.shader.code, "a still mesh's tangents are good")
+	assert_true("#define OV_SKINNED\n" in boned.shader.code, "bones")
+	assert_eq(meshes[2].material_override, boned, "blend shapes, and the twin is shared")
+	assert_true(_uniform_names(boned.shader).has("texture_normal"), "it compiles")
+	assert_eq(Materials.source_of(boned), src)
+	var smooth := StandardMaterial3D.new()
+	assert_eq(Materials.convert_material(smooth, 1.0, 1.0, true), Materials.convert_material(smooth),
+		"no bumps, no difference")
+
+
+## The renderer is the run's own, and that code is only for one of them, so it is compiled as if for it.
+func test_a_skinned_twins_own_tangents_compile() -> void:
+	var code := FileAccess.get_file_as_string(Materials._INCLUDE)
+	var only_there := " && CURRENT_RENDERER == RENDERER_COMPATIBILITY"
+	assert_eq(code.count(only_there), 1, "one place says so")
+	var shader := Shader.new()
+	shader.code = "shader_type spatial;\n#define OV_FILTER filter_linear\n#define OV_REPEAT repeat_enable\n" \
+		+ "#define OV_NORMAL\n#define OV_SKINNED\n" + code.replace(only_there, "")
+	assert_true(_uniform_names(shader).has("texture_normal"), "it compiles")
