@@ -36,8 +36,8 @@ const _ALLOWED := {
 
 const _SOURCE := &"overcast_source"
 
-## Source material id -> its twin, held weakly: a twin lives as long as something draws with it,
-## and holds its source. And shader code -> Shader.
+## [source material id, whether for a skinned mesh] -> its twin, held weakly: a twin lives as long as
+## something draws with it, and holds its source. And shader code -> Shader.
 static var _converted := {}
 static var _prune_at := 64
 static var _shaders := {}
@@ -85,7 +85,7 @@ static func _convert_node(node: Node, scales: Vector2, synced: Dictionary) -> in
 	if gi == null:
 		return 0
 	if gi.material_override:
-		var to := _convert(gi.material_override, scales, synced)
+		var to := _convert(gi.material_override, scales, synced, _skinned(gi))
 		if to == gi.material_override:
 			return 0
 		gi.material_override = to
@@ -94,25 +94,35 @@ static func _convert_node(node: Node, scales: Vector2, synced: Dictionary) -> in
 	if gi is MeshInstance3D:
 		for i in gi.get_surface_override_material_count():
 			var mat: Material = gi.get_active_material(i)
-			var to := _convert(mat, scales, synced)
+			var to := _convert(mat, scales, synced, _skinned(gi))
 			if to != mat:
 				gi.set_surface_override_material(i, to)
 				count += 1
 	return count
 
 
+## Whether bones or blend shapes move its mesh.
+static func _skinned(gi: GeometryInstance3D) -> bool:
+	var mi := gi as MeshInstance3D
+	return mi != null and (mi.skin != null or mi.get_blend_shape_count() > 0
+		or mi.get_skin_reference() != null)
+
+
 ## The Overcast twin of a BaseMaterial3D; anything else, or one it cannot draw, comes back as it
 ## is. The same material converts to the same twin, so one shared by many meshes stays shared, and
-## converting it again after editing it brings the twin up to date.
-static func convert_material(mat: Material, puddle_scale := 1.0, snow_scale := 1.0) -> Material:
-	return _convert(mat, Vector2(puddle_scale, snow_scale), {})
+## converting it again after editing it brings the twin up to date. `skinned`: for a mesh with bones
+## or blend shapes, whose twin is another if the material has a normal map (standard.gdshaderinc).
+static func convert_material(mat: Material, puddle_scale := 1.0, snow_scale := 1.0,
+		skinned := false) -> Material:
+	return _convert(mat, Vector2(puddle_scale, snow_scale), {}, skinned)
 
 
-static func _convert(mat: Material, scales: Vector2, synced: Dictionary) -> Material:
+static func _convert(mat: Material, scales: Vector2, synced: Dictionary, skinned: bool) -> Material:
 	if not mat is BaseMaterial3D:
 		return mat
 	var src := mat as BaseMaterial3D
-	var key := src.get_instance_id()
+	var bumps_skinned := skinned and (src.normal_enabled or src.detail_enabled)
+	var key := [src.get_instance_id(), bumps_skinned]
 	var twin: ShaderMaterial = _converted[key].get_ref() if _converted.has(key) else null
 	var current: bool = twin != null and twin.get_shader_parameter("puddle_scale") == scales.x \
 		and twin.get_shader_parameter("snow_scale") == scales.y
@@ -131,13 +141,13 @@ static func _convert(mat: Material, scales: Vector2, synced: Dictionary) -> Mate
 			_prune_at = maxi(64, _converted.size() * 2)
 		_converted[key] = weakref(twin)
 	var params := _params(src)
-	twin.shader = _shader(src, params)
+	twin.shader = _shader(src, params, bumps_skinned)
 	params["puddle_scale"] = scales.x
 	params["snow_scale"] = scales.y
 	for name in params:
 		twin.set_shader_parameter(name, params[name])
 	twin.render_priority = src.render_priority
-	twin.next_pass = _convert(src.next_pass, scales, synced)
+	twin.next_pass = _convert(src.next_pass, scales, synced, skinned)
 	twin.resource_name = src.resource_name
 	return twin
 
@@ -165,8 +175,8 @@ static func _detail_on_uv2(mat: BaseMaterial3D) -> bool:
 	return mat.detail_enabled and mat.detail_uv_layer == BaseMaterial3D.DETAIL_UV_2
 
 
-static func _shader(mat: BaseMaterial3D, params: Dictionary) -> Shader:
-	var code := _code(mat, params)
+static func _shader(mat: BaseMaterial3D, params: Dictionary, skinned: bool) -> Shader:
+	var code := _code(mat, params, skinned)
 	if not _shaders.has(code):
 		var shader := Shader.new()
 		shader.code = code
@@ -174,7 +184,7 @@ static func _shader(mat: BaseMaterial3D, params: Dictionary) -> Shader:
 	return _shaders[code]
 
 
-static func _code(mat: BaseMaterial3D, params: Dictionary) -> String:
+static func _code(mat: BaseMaterial3D, params: Dictionary, skinned: bool) -> String:
 	var modes: PackedStringArray = [
 		["blend_mix", "blend_add", "blend_sub", "blend_mul"][mat.blend_mode],
 		["depth_draw_opaque", "depth_draw_always", "depth_draw_never"][mat.depth_draw_mode],
@@ -196,6 +206,7 @@ static func _code(mat: BaseMaterial3D, params: Dictionary) -> String:
 		"OV_METALLIC_TEXTURE": params["texture_metallic"] != null,
 		"OV_ROUGHNESS_TEXTURE": params["texture_roughness"] != null,
 		"OV_NORMAL": mat.normal_enabled,
+		"OV_SKINNED": skinned,
 		"OV_EMISSION": mat.emission_enabled,
 		"OV_EMISSION_MULTIPLY": mat.emission_enabled
 			and mat.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY,

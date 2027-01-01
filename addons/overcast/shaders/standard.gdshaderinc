@@ -76,7 +76,34 @@ void vertex() {
 	ov_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
+// OV_SKINNED: on a mesh with bones or blend shapes. Compatibility moves those without reading their
+// tangents (godotengine/godot#94500): every vertex gets the one tangent, or as a blend shape comes on,
+// some of its own, so the bumps are lit wrongly, and differently as the shape moves. There the pixel's
+// own are worked out, from how its place and its UV change across the screen.
+#if defined(OV_SKINNED) && (defined(OV_NORMAL) || defined(OV_DETAIL)) && CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define OV_OWN_TANGENTS
+void ov_tangents(vec3 at, vec2 uv, vec3 normal, inout vec3 tangent, inout vec3 binormal) {
+	vec3 at_x = dFdx(at);
+	vec3 at_y = dFdy(at);
+	vec2 uv_x = dFdx(uv);
+	vec2 uv_y = dFdy(uv);
+	// Which way U and V go over the surface. Only the sign of the determinant matters.
+	float turn = uv_x.x * uv_y.y - uv_y.x * uv_x.y < 0.0 ? -1.0 : 1.0;
+	vec3 along_u = (at_x * uv_y.y - at_y * uv_x.y) * turn;
+	vec3 along_v = (at_y * uv_x.x - at_x * uv_y.x) * turn;
+	along_u -= normal * dot(normal, along_u);
+	float size = length(along_u);
+	// Where the UV stands still there is no telling, and no bumps either.
+	tangent = size > 0.0 ? along_u / size : vec3(0.0);
+	binormal = cross(normal, tangent);
+	binormal *= dot(binormal, along_v) > 0.0 ? -1.0 : 1.0;  // Godot's goes against V, which runs down the picture
+}
+#endif
+
 void fragment() {
+#ifdef OV_OWN_TANGENTS
+	ov_tangents(VERTEX, UV, normalize(NORMAL), TANGENT, BINORMAL);
+#endif
 	vec4 albedo_tex = vec4(1.0);
 #ifdef OV_ALBEDO_TEXTURE
 	albedo_tex = texture(texture_albedo, UV);
